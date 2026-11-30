@@ -22,7 +22,7 @@
 use derive_new::new;
 use onnx_ir_derive::NodeBuilder;
 
-use crate::ir::{ArgType, Argument, Node, NodeType, RawNode, RuntimeInputRef, TensorType};
+use crate::ir::{ArgType, Argument, DType, Node, NodeType, RawNode, RuntimeInputRef, TensorType};
 use crate::processor::{
     InputSpec, NodeProcessor, NodeSpec, OutputPreferences, OutputSpec, ProcessError,
 };
@@ -182,6 +182,48 @@ fn normalize_axis(axis: i64, rank: usize) -> Result<usize, ProcessError> {
 
 pub(crate) struct ReduceProcessor;
 
+impl ReduceProcessor {
+    /// Type inference for a reduction over a Shape, e.g. the element count that
+    /// `Shape -> ReduceProd` computes.
+    ///
+    /// The result stays a host value like the Shape it came from: a native int64 scalar,
+    /// or a one-element Shape with `keepdims`. Only the reductions that are closed over
+    /// integers are accepted.
+    fn infer_shape_input(
+        &self,
+        node: &mut RawNode,
+        opset: usize,
+        len: usize,
+    ) -> Result<(), ProcessError> {
+        if !matches!(
+            node.node_type,
+            NodeType::ReduceProd | NodeType::ReduceSum | NodeType::ReduceMax | NodeType::ReduceMin
+        ) {
+            return Err(ProcessError::TypeMismatch {
+                expected: "Tensor".to_string(),
+                actual: format!("{:?}", node.inputs[0].ty),
+            });
+        }
+
+        let config = self.extract_config(node, opset)?;
+        let ReduceAxes::Static(dims) = &config.axes else {
+            return Err(ProcessError::Custom(format!(
+                "'{}' reduces a Shape over runtime 'axes', which is not supported",
+                node.name
+            )));
+        };
+
+        node.outputs[0].ty = if dims.is_empty() && config.noop_with_empty_axes {
+            ArgType::Shape(len)
+        } else if config.keepdims {
+            ArgType::Shape(1)
+        } else {
+            ArgType::ScalarNative(DType::I64)
+        };
+        Ok(())
+    }
+}
+
 impl NodeProcessor for ReduceProcessor {
     type Config = ReduceConfig;
 
@@ -241,6 +283,10 @@ impl NodeProcessor for ReduceProcessor {
         // TODO: Validate the input count per opset. `InputSpec::Range(1, 2)` already
         // rejects 3+ inputs; what is missing is that the `axes` input only exists from
         // opset 18 (13 for ReduceSum), so 2 inputs before that is malformed.
+
+        if let ArgType::Shape(len) = node.inputs[0].ty {
+            return self.infer_shape_input(node, opset, len);
+        }
 
         // Validate input type and extract tensor info
         let (tensor_rank, tensor_elem_type, tensor_static_shape) = match &node.inputs[0].ty {
@@ -364,6 +410,8 @@ impl NodeProcessor for ReduceProcessor {
         // Validate input type and extract tensor info
         let tensor_rank = match &node.inputs[0].ty {
             ArgType::Tensor(tensor) => tensor.rank,
+            // A Shape is a rank-1 int64 tensor.
+            ArgType::Shape(_) => 1,
             _ => {
                 return Err(ProcessError::TypeMismatch {
                     expected: "Tensor".to_string(),
@@ -989,5 +1037,61 @@ mod tests {
         // The flag only applies when the axes list is empty.
         let node = create_test_node(Some(vec![1]), Some(1));
         assert!(!ReduceProcessor.is_noop(&node));
+    }
+
+    fn shape_input_node(node_type: NodeType, keepdims: i64) -> RawNode {
+        TestNodeBuilder::new(node_type, "test_reduce")
+            .input_shape("shape", 3)
+            .output_tensor_f32("reduced", 1, None)
+            .attr_int("keepdims", keepdims)
+            .build()
+    }
+
+    #[test]
+    fn test_reduce_shape_input_gives_native_scalar() {
+        for node_type in [
+            NodeType::ReduceProd,
+            NodeType::ReduceSum,
+            NodeType::ReduceMax,
+            NodeType::ReduceMin,
+        ] {
+            let mut node = shape_input_node(node_type, 0);
+            ReduceProcessor
+                .infer_types(&mut node, 18, &OutputPreferences::new())
+                .unwrap();
+            assert_eq!(node.outputs[0].ty, ArgType::ScalarNative(DType::I64));
+        }
+    }
+
+    #[test]
+    fn test_reduce_shape_input_keepdims_gives_shape() {
+        let mut node = shape_input_node(NodeType::ReduceProd, 1);
+        ReduceProcessor
+            .infer_types(&mut node, 18, &OutputPreferences::new())
+            .unwrap();
+        assert_eq!(node.outputs[0].ty, ArgType::Shape(1));
+    }
+
+    #[test]
+    fn test_reduce_shape_input_rejects_axis_out_of_range() {
+        let mut node = TestNodeBuilder::new(NodeType::ReduceProd, "test_reduce")
+            .input_shape("shape", 3)
+            .output_tensor_f32("reduced", 1, None)
+            .attr_ints("axes", vec![1])
+            .build();
+        let err = ReduceProcessor
+            .infer_types(&mut node, 13, &OutputPreferences::new())
+            .expect_err("a Shape has a single axis");
+        assert!(err.to_string().contains("out of range"), "got: {err}");
+    }
+
+    #[test]
+    fn test_reduce_mean_rejects_shape_input() {
+        // The mean of a Shape is not an integer in general, so it has no host form.
+        let mut node = shape_input_node(NodeType::ReduceMean, 0);
+        let err = ReduceProcessor
+            .infer_types(&mut node, 18, &OutputPreferences::new())
+            .expect_err("only integer-closed reductions accept a Shape");
+        assert!(err.to_string().contains("expected Tensor"), "got: {err}");
     }
 }
