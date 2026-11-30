@@ -9,7 +9,8 @@ include_models!(
     pad_runtime_pads_shape,
     pad_runtime_axes,
     pad_optional_constant_value,
-    pad_ndim
+    pad_ndim,
+    pad_bool
 );
 
 #[cfg(test)]
@@ -340,5 +341,34 @@ mod tests {
         ]);
 
         output.assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn pad_bool_mask() {
+        let device = Default::default();
+        let model =
+            pad_bool::Model::from_file(concat!(env!("OUT_DIR"), "/model/pad_bool.bpk"), &device);
+
+        let x = Tensor::<2, burn::tensor::Int>::from_data(
+            TensorData::from([[7_i32, 256, 9], [256, 256, 3]]),
+            (&device, burn::tensor::DType::I32),
+        );
+        let (padded_true, padded_fill) = model.forward(x, false);
+
+        // Expected from ONNX ReferenceEvaluator
+        padded_true.to_data().assert_eq(
+            &TensorData::from([
+                [true, false, true, false, true, true],
+                [true, true, true, false, true, true],
+            ]),
+            true,
+        );
+        padded_fill.to_data().assert_eq(
+            &TensorData::from([
+                [false, false, true, false, false, false],
+                [false, true, true, false, false, false],
+            ]),
+            true,
+        );
     }
 }

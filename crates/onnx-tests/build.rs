@@ -552,6 +552,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/or/or_scalar.onnx")
         .input("tests/or/or_shape_broadcast.onnx")
         .input("tests/pad/pad.onnx")
+        .input("tests/pad/pad_bool.onnx")
         .input("tests/pad/pad_edge.onnx")
         .input("tests/pad/pad_ndim.onnx")
         .input("tests/pad/pad_optional_constant_value.onnx")
