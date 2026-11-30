@@ -409,6 +409,7 @@ fn hardmax(graph: &OnnxGraph) {
       Config:
         HardmaxConfig {
             axis: 2,
+            flatten: false,
         }
     "#);
 }
@@ -722,6 +723,7 @@ fn log_softmax(graph: &OnnxGraph) {
       Config:
         LogSoftmaxConfig {
             axis: 2,
+            flatten: false,
         }
     "#);
 }
@@ -1541,6 +1543,7 @@ fn softmax(graph: &OnnxGraph) {
       Config:
         SoftmaxConfig {
             axis: 2,
+            flatten: false,
         }
     "#);
 }

@@ -15,6 +15,26 @@ fn main() {
     add_all_inputs(&mut model_gen);
     model_gen.out_dir("model/").run_from_script();
 
+    ModelGen::new()
+        .shape_input("size")
+        .input("tests/affine_grid/affine_grid_2d_expanded.onnx")
+        .input("tests/affine_grid/affine_grid_2d_align_corners_expanded.onnx")
+        .input("tests/affine_grid/affine_grid_3d_expanded.onnx")
+        .input("tests/affine_grid/affine_grid_3d_align_corners_expanded.onnx")
+        .out_dir("model/")
+        .run_from_script();
+
+    for (model, input) in [
+        ("shape_input_collision", "a_b"),
+        ("shape_input_renamed", "a-b"),
+    ] {
+        ModelGen::new()
+            .shape_input(input)
+            .input(&format!("tests/affine_grid/{model}.onnx"))
+            .out_dir("model/")
+            .run_from_script();
+    }
+
     // Custom (non-built-in) op models: need registered CustomOp hooks.
     let mut custom = ModelGen::new();
     custom
@@ -79,6 +99,14 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/atanh/atanh.onnx")
         .input("tests/attention/attention_3d.onnx")
         .input("tests/attention/attention_4d.onnx")
+        .input("tests/attention/attention_lengths_plain.onnx")
+        .input("tests/attention/attention_lengths_nativecausal.onnx")
+        .input("tests/attention/attention_lengths_shape.onnx")
+        .input("tests/attention/attention_lengths_plain3d.onnx")
+        .input("tests/attention/attention_lengths_causal.onnx")
+        .input("tests/attention/attention_lengths_qk.onnx")
+        .input("tests/attention/attention_optional_native.onnx")
+        .input("tests/attention/attention_optional_qk.onnx")
         .input("tests/attention/attention_gqa_causal.onnx")
         .input("tests/attention/attention_kv_cache_causal.onnx")
         .input("tests/attention/attention_padding_mask_causal.onnx")
@@ -99,6 +127,9 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/avg_pool/avg_pool2d_asymmetric_padding.onnx")
         .input("tests/avg_pool/avg_pool2d_same_upper_dynamic.onnx")
         .input("tests/avg_pool1d/avg_pool1d.onnx")
+        .input("tests/avg_pool/avg_pool1d_dilations.onnx")
+        .input("tests/avg_pool/avg_pool2d_dilations.onnx")
+        .input("tests/avg_pool/avg_pool3d_dilations.onnx")
         .input("tests/avg_pool1d_ceil_mode/avg_pool1d_ceil_mode.onnx")
         .input("tests/avg_pool2d/avg_pool2d.onnx")
         .input("tests/avg_pool2d_ceil_mode/avg_pool2d_ceil_mode.onnx")
@@ -195,6 +226,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/conv1d/conv1d.onnx")
         .input("tests/conv2d/conv2d.onnx")
         .input("tests/conv3d/conv3d.onnx")
+        .input("tests/conv/conv3d_same.onnx")
         .input("tests/conv_transpose1d/conv_transpose1d.onnx")
         .input("tests/conv_transpose2d/conv_transpose2d.onnx")
         .input("tests/conv_transpose3d/conv_transpose3d.onnx")
@@ -299,7 +331,16 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/gather/gather_shape_reorder.onnx")
         .input("tests/gather/gather_static_shape_indices.onnx")
         .input("tests/gather/gather_with_shape_indices.onnx")
+        .input("tests/random_seed/seed_randomnormal.onnx")
+        .input("tests/random_seed/inherit_randomnormallike.onnx")
+        .input("tests/random_seed/inherit_randomuniformlike.onnx")
+        .input("tests/random_seed/seed_randomuniform.onnx")
+        .input("tests/random_seed/seed_randomnormallike.onnx")
+        .input("tests/random_seed/seed_randomuniformlike.onnx")
+        .input("tests/random_seed/seed_bernoulli.onnx")
+        .input("tests/random_seed/seed_multinomial.onnx")
         .input("tests/gather_elements/gather_elements.onnx")
+        .input("tests/gather_elements/smaller_indices.onnx")
         .input("tests/gather_elements/gather_elements_3d.onnx")
         .input("tests/gather_elements/gather_elements_axis0.onnx")
         .input("tests/gather_elements/gather_elements_negative_axis.onnx")
@@ -358,6 +399,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/hard_sigmoid/hard_sigmoid.onnx")
         .input("tests/hard_swish/hard_swish.onnx")
         .input("tests/hardmax/hardmax.onnx")
+        .input("tests/hardmax/hardmax_legacy.onnx")
         .input("tests/identity/identity_chain.onnx")
         .input("tests/identity/identity_constant.onnx")
         .input("tests/identity/identity_only.onnx")
@@ -399,6 +441,10 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/linear/linear.onnx")
         .input("tests/log/log.onnx")
         .input("tests/log_softmax/log_softmax.onnx")
+        .input("tests/log_softmax/log_softmax_legacy_axis0.onnx")
+        .input("tests/log_softmax/log_softmax_legacy_default.onnx")
+        .input("tests/log_softmax/log_softmax_legacy_negative.onnx")
+        .input("tests/log_softmax/log_softmax_modern_axis0.onnx")
         .input("tests/lp_normalization/lp_normalization_default.onnx")
         .input("tests/lp_normalization/lp_normalization_l1_axis1.onnx")
         .input("tests/lp_normalization/lp_normalization_l2_axis0.onnx")
@@ -661,6 +707,10 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/slice/slice_tensor_to_split.onnx")
         .input("tests/slice/slice_with_steps.onnx")
         .input("tests/softmax/softmax.onnx")
+        .input("tests/softmax/softmax_legacy_axis0.onnx")
+        .input("tests/softmax/softmax_legacy_default.onnx")
+        .input("tests/softmax/softmax_legacy_negative.onnx")
+        .input("tests/softmax/softmax_modern_axis0.onnx")
         .input("tests/softplus/softplus.onnx")
         .input("tests/softsign/softsign.onnx")
         .input("tests/space_to_depth/space_to_depth.onnx")
@@ -765,6 +815,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/scatter_elements/scatter_elements_axis1.onnx")
         .input("tests/scatter_elements/scatter_elements_add.onnx")
         .input("tests/scatter_elements/scatter_elements_add_partial.onnx")
+        .input("tests/scatter_elements/scatter_elements_partial.onnx")
         .input("tests/scatter_elements/scatter_elements_mul.onnx")
         .input("tests/scatter_elements/scatter_elements_max.onnx")
         .input("tests/scatter_elements/scatter_elements_min.onnx")

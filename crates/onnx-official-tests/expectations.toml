@@ -474,8 +474,7 @@ status = "pass"
 status = "pass"
 
 [test_attention_4d_diff_heads_mask4d_padded_kv]
-status = "skip-codegen"
-reason = "Attention: past_[key,value] and present_[key,value] must be used together."
+status = "pass"
 
 [test_attention_4d_diff_heads_mask4d_padded_kv_expanded]
 status = "skip-compile"
@@ -647,12 +646,10 @@ status = "pass"
 status = "pass"
 
 [test_attention_4d_with_qk_matmul]
-status = "skip-codegen"
-reason = "Node 'attention1' (Attention): Attention: past_key, past_value, present_key, present_value can only be used together"
+status = "pass"
 
 [test_attention_4d_with_qk_matmul_bias]
-status = "skip-codegen"
-reason = "Node 'attention1' (Attention): Attention: past_key, past_value, present_key, present_value can only be used together"
+status = "pass"
 
 [test_attention_4d_with_qk_matmul_bias_expanded]
 status = "pass"
@@ -661,15 +658,13 @@ status = "pass"
 status = "pass"
 
 [test_attention_4d_with_qk_matmul_softcap]
-status = "skip-codegen"
-reason = "Node 'attention1' (Attention): Attention: past_key, past_value, present_key, present_value can only be used together"
+status = "pass"
 
 [test_attention_4d_with_qk_matmul_softcap_expanded]
 status = "pass"
 
 [test_attention_4d_with_qk_matmul_softmax]
-status = "skip-codegen"
-reason = "Node 'attention1' (Attention): Attention: past_key, past_value, present_key, present_value can only be used together"
+status = "pass"
 
 [test_attention_4d_with_qk_matmul_softmax_expanded]
 status = "pass"
@@ -687,8 +682,7 @@ status = "pass"
 status = "pass"
 
 [test_averagepool_2d_dilations]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_averagepool_2d_pads]
 status = "pass"
@@ -721,24 +715,19 @@ status = "pass"
 status = "pass"
 
 [test_averagepool_3d_dilations_large_count_include_pad_is_0_ceil_mode_is_False]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_averagepool_3d_dilations_large_count_include_pad_is_0_ceil_mode_is_True]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_averagepool_3d_dilations_large_count_include_pad_is_1_ceil_mode_is_False]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_averagepool_3d_dilations_large_count_include_pad_is_1_ceil_mode_is_True]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_averagepool_3d_dilations_small]
-status = "skip-codegen"
-reason = "AveragePool: dilations other than 1 are not supported yet (burn's avg_pool has no dilation, tracel-ai/burn#6148)"
+status = "pass"
 
 [test_basic_conv_with_padding]
 status = "pass"

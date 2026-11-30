@@ -29,6 +29,7 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 | [Attention][194]                 | ✅             | ✅           |
 | [AveragePool1d][12]              | ✅             | ✅           |
 | [AveragePool2d][12]              | ✅             | ✅           |
+| [AveragePool3d][12]              | ✅             | ✅           |
 | [BatchNormalization][14]         | ✅             | ✅           |
 | [Bernoulli][15]                  | ✅             | ✅           |
 | [BitShift][16]                   | ✅             | ✅           |
@@ -230,7 +231,12 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 ¹ Requires `burn/vision`; backend support follows Burn Vision.
 
 `AffineGrid` supports the native operator for 2D/3D with either `align_corners`
-setting. Official function expansions still require shape/rank inference support
+setting. Official function expansions can be imported with
+`ModelGen::shape_input("size")`, which exposes `size` as `[i64; 4]` (2D) or
+`[i64; 5]` (3D). The dimensions remain runtime values; the fixed array length
+lets inference select the dimension-dependent branches. The expanded 2D function
+requires a non-unit batch because its axis-free Squeeze removes unit dimensions.
+Without the explicit shape-input contract, these expansions remain unsupported
 ([#351](https://github.com/tracel-ai/burn-onnx/issues/351)).
 `Squeeze` without axes can use a partial static shape: known unit dimensions are removed and unknown dimensions
 must remain non-unit at runtime. A runtime guard reports inputs that would change
@@ -488,4 +494,10 @@ this can allocate a larger intermediate than a backend-native convolution kernel
 Linear quantization supports scalar, per-axis, and blocked int8/uint8/int16/uint16 formats.
 Float8 and packed 2/4-bit quantization formats remain unsupported.
 
-Multinomial preserves the `seed` attribute but warns that Burn uses its backend random generator; per-node seeds are not honored.
+RandomNormal, RandomUniform, RandomNormalLike, RandomUniformLike, Bernoulli, and Multinomial
+honor optional per-node seeds. Generated seeded models require Burn's `extension` feature
+(e.g. `burn = { ..., features = ["flex", "extension"] }`). Seeded draws use an explicit
+`RandomKey`: the ONNX f32 seed's IEEE-754 bits are widened to u64, preserving fractional
+seeds. Repeated calls reuse that key without changing the device RNG stream. Exact samples
+are backend-specific and need not match ONNX Runtime or ReferenceEvaluator. Unseeded nodes
+continue using Burn's implicit random stream.
