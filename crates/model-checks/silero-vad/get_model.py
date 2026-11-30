@@ -327,7 +327,9 @@ def download_model():
     else:
         # Download the opset 18 if-less model
         # Note: This model has external data that is missing from the repo
-        model_url = "https://github.com/snakers4/silero-vad/raw/refs/heads/master/src/silero_vad/data/silero_vad_op18_ifless.onnx"
+        # Pinned to the last commit that has it: upstream removed the file from master
+        # on 2026-11-20 ("rm useless models").
+        model_url = "https://github.com/snakers4/silero-vad/raw/33eb4c7f847070423583ff7a8a86ae021fd15700/src/silero_vad/data/silero_vad_op18_ifless.onnx"
 
         print(f"Downloading Silero VAD model (opset 18, if-less) from:")
         print(f"  {model_url}")
