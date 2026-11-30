@@ -171,6 +171,43 @@ impl ReductionType {
     }
 }
 
+/// Reduce a Shape input on the host, where it already lives as `[i64; N]`.
+///
+/// onnx-ir only types a Shape input for the reductions handled here, and only with
+/// static axes. A Shape has one axis, so any reduction that is not a no-op covers it.
+fn reduce_shape(
+    reduction: ReductionType,
+    config: &onnx_ir::reduce::ReduceConfig,
+    input: TokenStream,
+) -> TokenStream {
+    let is_noop = config.noop_with_empty_axes
+        && matches!(&config.axes, onnx_ir::reduce::ReduceAxes::Static(dims) if dims.is_empty());
+    if is_noop {
+        return input;
+    }
+
+    // The folds start from the identity ONNX assigns to an empty reduction. Prod and
+    // Sum wrap like an int64 tensor reduction does, where `Iterator::product` would
+    // panic on overflow in a debug build.
+    let reduced = match reduction {
+        ReductionType::Prod => {
+            quote! { #input.iter().fold(1i64, |acc, &dim| acc.wrapping_mul(dim)) }
+        }
+        ReductionType::Sum => {
+            quote! { #input.iter().fold(0i64, |acc, &dim| acc.wrapping_add(dim)) }
+        }
+        ReductionType::Max => quote! { #input.iter().copied().fold(i64::MIN, i64::max) },
+        ReductionType::Min => quote! { #input.iter().copied().fold(i64::MAX, i64::min) },
+        other => panic!("Reduce over a Shape is not supported for {other:?}"),
+    };
+
+    if config.keepdims {
+        quote! { [#reduced] }
+    } else {
+        reduced
+    }
+}
+
 // Helper macro to implement NodeCodegen for reduce nodes
 macro_rules! impl_reduce_node {
     ($node_type:ty, $reduction_type:expr) => {
@@ -186,6 +223,13 @@ macro_rules! impl_reduce_node {
             fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
                 let input_arg = self.inputs.first().unwrap();
                 let output_arg = self.outputs.first().unwrap();
+
+                if matches!(&input_arg.ty, onnx_ir::ir::ArgType::Shape(_)) {
+                    let input = scope.arg(input_arg);
+                    let output = arg_to_ident(output_arg);
+                    let reduced = reduce_shape($reduction_type, &self.config, input);
+                    return quote! { let #output = #reduced; };
+                }
 
                 // Get input rank and check if it's boolean
                 let (input_rank, is_bool) = match &input_arg.ty {
@@ -543,8 +587,8 @@ mod tests {
     use onnx_ir::ir::RuntimeInputRef;
     use onnx_ir::node::reduce::{
         ReduceAxes, ReduceConfig, ReduceL1NodeBuilder, ReduceLogSumExpNodeBuilder, ReduceMaxNode,
-        ReduceMaxNodeBuilder, ReduceMeanNodeBuilder, ReduceSumNodeBuilder,
-        ReduceSumSquareNodeBuilder,
+        ReduceMaxNodeBuilder, ReduceMeanNodeBuilder, ReduceMinNodeBuilder, ReduceProdNodeBuilder,
+        ReduceSumNodeBuilder, ReduceSumSquareNodeBuilder,
     };
 
     /// Axes supplied by the node's second input rather than known at build time.
@@ -880,6 +924,74 @@ mod tests {
                     .squeeze_dims::<2usize>(&[1])
                     .cast(input_dtype)
             };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_prod_shape_input() {
+        let config = ReduceConfig::new(ReduceAxes::Static(vec![]), false, false);
+        let node = ReduceProdNodeBuilder::new("reduce_prod1")
+            .input_shape("input", 3)
+            .output_scalar("output", DType::I64)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: [i64; 3]) -> i64 {
+            let output = input.iter().fold(1i64, |acc, &dim| acc.wrapping_mul(dim));
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_sum_shape_input_keepdims() {
+        let config = ReduceConfig::new(ReduceAxes::Static(vec![0]), true, false);
+        let node = ReduceSumNodeBuilder::new("reduce_sum1")
+            .input_shape("input", 3)
+            .output_shape("output", 1)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: [i64; 3]) -> [i64; 1] {
+            let output = [input.iter().fold(0i64, |acc, &dim| acc.wrapping_add(dim))];
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_max_shape_input() {
+        let config = ReduceConfig::new(ReduceAxes::Static(vec![0]), false, false);
+        let node = ReduceMaxNodeBuilder::new("reduce_max1")
+            .input_shape("input", 3)
+            .output_scalar("output", DType::I64)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: [i64; 3]) -> i64 {
+            let output = input.iter().copied().fold(i64::MIN, i64::max);
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_min_shape_input() {
+        let config = ReduceConfig::new(ReduceAxes::Static(vec![0]), false, false);
+        let node = ReduceMinNodeBuilder::new("reduce_min1")
+            .input_shape("input", 3)
+            .output_scalar("output", DType::I64)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: [i64; 3]) -> i64 {
+            let output = input.iter().copied().fold(i64::MAX, i64::min);
             output
         }
         ");

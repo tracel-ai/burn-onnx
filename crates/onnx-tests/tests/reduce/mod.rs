@@ -13,7 +13,8 @@ include_models!(
     reduce_l2,
     reduce_log_sum,
     reduce_log_sum_exp,
-    reduce_runtime_axes
+    reduce_runtime_axes,
+    reduce_shape
 );
 
 #[cfg(test)]
@@ -596,5 +597,30 @@ mod tests {
 
         // noop_with_empty_axes=1 makes an empty axes list an identity.
         sum_noop.to_data().assert_eq(&data.to_data(), true);
+    }
+
+    #[test]
+    fn reduce_shape() {
+        let device = Default::default();
+        let model = reduce_shape::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/reduce_shape.bpk"),
+            &device,
+        );
+
+        let x = Tensor::<3>::zeros([5, 3, 4], &device);
+        let (prod, max_dim, min_dim, sum_dims, wrapped_prod) = model.forward(x);
+
+        // Expected from ONNX ReferenceEvaluator
+        assert_eq!(prod, 20.0);
+        assert_eq!(max_dim, 5);
+        assert_eq!(min_dim, 3);
+        assert_eq!(sum_dims, [12]);
+        assert_eq!(wrapped_prod, 1875);
+
+        // 65537^4 * 3 overflows int64. ONNX wraps, and so must the host arithmetic
+        // rather than panic in a debug build.
+        let x = Tensor::<3>::zeros([65537, 3, 4], &device);
+        let (.., wrapped_prod) = model.forward(x);
+        assert_eq!(wrapped_prod, 3_377_777_030_725_635);
     }
 }

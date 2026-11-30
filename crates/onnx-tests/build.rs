@@ -608,6 +608,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/reduce/reduce_min_bool.onnx")
         .input("tests/reduce/reduce_prod.onnx")
         .input("tests/reduce/reduce_runtime_axes.onnx")
+        .input("tests/reduce/reduce_shape.onnx")
         .input("tests/reduce/reduce_sum.onnx")
         .input("tests/reduce/reduce_sum_square.onnx")
         .input("tests/relu/relu.onnx")
