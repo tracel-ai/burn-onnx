@@ -353,16 +353,16 @@ mod tests {
             TensorData::from([[7_i32, 256, 9], [256, 256, 3]]),
             (&device, burn::tensor::DType::I32),
         );
-        let (padded_true, padded_fill) = model.forward(x, false);
+        let (padded_true, padded_fill, padded_any) = model.forward(x, false);
 
         // Expected from ONNX ReferenceEvaluator
-        padded_true.to_data().assert_eq(
-            &TensorData::from([
-                [true, false, true, false, true, true],
-                [true, true, true, false, true, true],
-            ]),
-            true,
-        );
+        let padded_with_true = TensorData::from([
+            [true, false, true, false, true, true],
+            [true, true, true, false, true, true],
+        ]);
+        padded_true.to_data().assert_eq(&padded_with_true, true);
+        // The fill is `ReduceMax(mask)`, which is true for this input.
+        padded_any.to_data().assert_eq(&padded_with_true, true);
         padded_fill.to_data().assert_eq(
             &TensorData::from([
                 [false, false, true, false, false, false],

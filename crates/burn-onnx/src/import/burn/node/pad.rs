@@ -426,7 +426,7 @@ mod tests {
         };
         let node = PadNodeBuilder::new("pad1")
             .input_tensor("input", 2, DType::Bool(BoolStore::Native))
-            .input_tensor("constant_value", 0, DType::Bool(BoolStore::Native))
+            .input_scalar_tensor("constant_value", DType::Bool(BoolStore::Native))
             .output_tensor("output", 2, DType::Bool(BoolStore::Native))
             .config(config)
             .build();
@@ -435,7 +435,7 @@ mod tests {
         pub fn forward(
             &self,
             input: Tensor<2, Bool>,
-            constant_value: Tensor<0, Bool>,
+            constant_value: Tensor<1, Bool>,
         ) -> Tensor<2, Bool> {
             let output = input
                 .int()
@@ -443,7 +443,7 @@ mod tests {
                 .pad(
                     [(0usize, 0usize), (0usize, 3usize)],
                     burn::tensor::ops::PadMode::Constant(
-                        f32::from(u8::from(constant_value.into_scalar())),
+                        f32::from(u8::from((constant_value).into_scalar::<bool>())),
                     ),
                 )
                 .bool();
