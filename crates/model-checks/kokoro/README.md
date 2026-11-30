@@ -158,9 +158,10 @@ zero: for a negative real input, the manual quadrant branch and native
 `+pi`). The Kokoro graph has dynamic STFT-derived inputs, so onnx-ir cannot
 establish that proof from its current type and shape information.
 
-The candidate was also measured in the existing Kokoro experiments above; the
-native-`atan2` substitutions remained far outside the strict comparison limits.
-This change therefore deliberately does not add an unsafe coalescing rewrite.
+The FFT experiments above measured native `atan2` only in combination with a
+native FFT, and both rows remained far outside the strict comparison limits. The
+substitution has not been measured on the f64 matrix-DFT path that `main` uses.
+onnx-ir therefore has no coalescing rewrite for this pattern.
 
 [issue-371]: https://github.com/tracel-ai/burn-onnx/issues/371
 
