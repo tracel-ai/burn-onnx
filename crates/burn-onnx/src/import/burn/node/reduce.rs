@@ -186,10 +186,16 @@ fn reduce_shape(
         return input;
     }
 
-    // The folds start from the identity ONNX assigns to an empty reduction.
+    // The folds start from the identity ONNX assigns to an empty reduction. Prod and
+    // Sum wrap like an int64 tensor reduction does, where `Iterator::product` would
+    // panic on overflow in a debug build.
     let reduced = match reduction {
-        ReductionType::Prod => quote! { #input.iter().product::<i64>() },
-        ReductionType::Sum => quote! { #input.iter().sum::<i64>() },
+        ReductionType::Prod => {
+            quote! { #input.iter().fold(1i64, |acc, &dim| acc.wrapping_mul(dim)) }
+        }
+        ReductionType::Sum => {
+            quote! { #input.iter().fold(0i64, |acc, &dim| acc.wrapping_add(dim)) }
+        }
         ReductionType::Max => quote! { #input.iter().copied().fold(i64::MIN, i64::max) },
         ReductionType::Min => quote! { #input.iter().copied().fold(i64::MAX, i64::min) },
         other => panic!("Reduce over a Shape is not supported for {other:?}"),
@@ -934,7 +940,7 @@ mod tests {
         let code = codegen_forward_default(&node);
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: [i64; 3]) -> i64 {
-            let output = input.iter().product::<i64>();
+            let output = input.iter().fold(1i64, |acc, &dim| acc.wrapping_mul(dim));
             output
         }
         ");
@@ -951,7 +957,7 @@ mod tests {
         let code = codegen_forward_default(&node);
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: [i64; 3]) -> [i64; 1] {
-            let output = [input.iter().sum::<i64>()];
+            let output = [input.iter().fold(0i64, |acc, &dim| acc.wrapping_add(dim))];
             output
         }
         ");
