@@ -12,8 +12,10 @@ impl NodeCodegen for onnx_ir::pad::PadNode {
     }
 
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
-        let input = scope.arg(self.inputs.first().unwrap());
+        let data_arg = self.inputs.first().unwrap();
+        let input = scope.arg(data_arg);
         let output = arg_to_ident(self.outputs.first().unwrap());
+        let is_bool = data_arg.ty.elem_type().is_bool();
 
         let pads_expr: TokenStream = match &self.config.pads {
             onnx_ir::pad::PadInput::Static(pads) => {
@@ -26,7 +28,6 @@ impl NodeCodegen for onnx_ir::pad::PadNode {
                 input: runtime_ref,
                 axes,
             } => {
-                let data_arg = self.inputs.first().unwrap();
                 let input_rank = match &data_arg.ty {
                     ArgType::Tensor(t) => t.rank,
                     other => panic!("Pad: data input must be a tensor, got {other:?}"),
@@ -45,14 +46,34 @@ impl NodeCodegen for onnx_ir::pad::PadNode {
             onnx_ir::pad::PadMode::Constant => {
                 let constant_value =
                     constant_value_expr(scope, &self.inputs, &self.config.constant_value);
-                quote! { burn::tensor::ops::PadMode::Constant(#constant_value) }
+                // Burn's pad value is an f32, so a runtime bool is widened to 0.0 or 1.0.
+                let is_runtime = matches!(
+                    self.config.constant_value,
+                    onnx_ir::pad::ConstantValueInput::Runtime(_)
+                );
+                if is_bool && is_runtime {
+                    quote! { burn::tensor::ops::PadMode::Constant(f32::from(u8::from(#constant_value))) }
+                } else {
+                    quote! { burn::tensor::ops::PadMode::Constant(#constant_value) }
+                }
             }
             onnx_ir::pad::PadMode::Reflect => quote! { burn::tensor::ops::PadMode::Reflect },
             onnx_ir::pad::PadMode::Edge => quote! { burn::tensor::ops::PadMode::Edge },
         };
 
-        quote! {
-            let #output = #input.pad(#pads_expr, #pad_mode);
+        if is_bool {
+            // Burn only pads numeric tensors, so a bool tensor goes through Int.
+            quote! {
+                let #output = #input
+                    .int()
+                    .cast(burn::tensor::DType::I32)
+                    .pad(#pads_expr, #pad_mode)
+                    .bool();
+            }
+        } else {
+            quote! {
+                let #output = #input.pad(#pads_expr, #pad_mode);
+            }
         }
     }
 }
@@ -251,6 +272,7 @@ fn pad_i64_to_usize_expr(value: TokenStream, idx: TokenStream) -> TokenStream {
 #[cfg(test)]
 mod tests {
     use super::super::test_helpers::*;
+    use burn::tensor::BoolStore;
     use burn::tensor::DType;
     use insta::assert_snapshot;
     use onnx_ir::ir::RuntimeInputRef;
@@ -359,6 +381,72 @@ mod tests {
                     [(1usize, 1usize), (1usize, 1usize)],
                     burn::tensor::ops::PadMode::Constant(constant_value.into_scalar()),
                 );
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_pad_bool_static_value() {
+        let config = PadConfig {
+            pads: PadInput::Static(vec![(0, 0), (0, 3)]),
+            constant_value: ConstantValueInput::Static(1.0),
+            mode: PadMode::Constant,
+        };
+        let node = PadNodeBuilder::new("pad1")
+            .input_tensor("input", 2, DType::Bool(BoolStore::Native))
+            .output_tensor("output", 2, DType::Bool(BoolStore::Native))
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<2, Bool>) -> Tensor<2, Bool> {
+            let output = input
+                .int()
+                .cast(burn::tensor::DType::I32)
+                .pad(
+                    [(0usize, 0usize), (0usize, 3usize)],
+                    burn::tensor::ops::PadMode::Constant(1f32),
+                )
+                .bool();
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_pad_bool_runtime_value() {
+        let config = PadConfig {
+            pads: PadInput::Static(vec![(0, 0), (0, 3)]),
+            constant_value: ConstantValueInput::Runtime(RuntimeInputRef {
+                name: "constant_value".to_string(),
+                input_index: 1,
+            }),
+            mode: PadMode::Constant,
+        };
+        let node = PadNodeBuilder::new("pad1")
+            .input_tensor("input", 2, DType::Bool(BoolStore::Native))
+            .input_scalar_tensor("constant_value", DType::Bool(BoolStore::Native))
+            .output_tensor("output", 2, DType::Bool(BoolStore::Native))
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            input: Tensor<2, Bool>,
+            constant_value: Tensor<1, Bool>,
+        ) -> Tensor<2, Bool> {
+            let output = input
+                .int()
+                .cast(burn::tensor::DType::I32)
+                .pad(
+                    [(0usize, 0usize), (0usize, 3usize)],
+                    burn::tensor::ops::PadMode::Constant(
+                        f32::from(u8::from((constant_value).into_scalar::<bool>())),
+                    ),
+                )
+                .bool();
             output
         }
         ");

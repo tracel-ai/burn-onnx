@@ -62,7 +62,8 @@ pub enum AxesInput {
 /// Represents either a static value or a runtime argument for constant value.
 #[derive(Debug, Clone)]
 pub enum ConstantValueInput {
-    /// Static constant value known at compile time.
+    /// Static constant value known at compile time. A boolean constant is
+    /// stored as `0.0` or `1.0`.
     Static(f32),
     /// Runtime constant value determined during execution - references node.inputs\[input_index\].
     Runtime(RuntimeInputRef),
@@ -482,17 +483,23 @@ impl NodeProcessor for PadProcessor {
                         )));
                     }
                     Some(tensor_data) => {
-                        // TODO: Support int, boolean
                         // Static input - extract the scalar value, converting to f32
-                        match tensor_data.scalar_f32() {
-                            Ok(value) => return Ok(ConstantValueInput::Static(value)),
-                            Err(_) => {
-                                return Err(ProcessError::TypeMismatch {
-                                    expected: "float value".to_string(),
-                                    actual: "only float values are currently supported for constant value".to_string(),
-                                });
+                        let value = if tensor_data.dtype().is_bool() {
+                            tensor_data
+                                .as_slice::<bool>()
+                                .ok()
+                                .and_then(|values| values.first().copied())
+                                .map(|value| if value { 1.0 } else { 0.0 })
+                        } else {
+                            tensor_data.scalar_f32().ok()
+                        };
+                        return value.map(ConstantValueInput::Static).ok_or_else(|| {
+                            ProcessError::TypeMismatch {
+                                expected: "numeric or boolean scalar for constant_value"
+                                    .to_string(),
+                                actual: format!("{:?}", tensor_data.dtype()),
                             }
-                        }
+                        });
                     }
                 }
             }
@@ -729,6 +736,29 @@ mod tests {
         assert!(
             matches!(&config.constant_value, ConstantValueInput::Static(v) if (*v - 2.5).abs() < 1e-6)
         );
+    }
+
+    #[test]
+    fn test_pad_config_bool_constant_value() {
+        use burn_tensor::{BoolStore, DType, TensorData};
+
+        for (value, expected) in [(true, 1.0), (false, 0.0)] {
+            let node = TestNodeBuilder::new(NodeType::Pad, "test_pad")
+                .input_tensor_bool("data", 2, None)
+                .input_tensor_i64_data("pads", vec![0, 0, 0, 3], vec![4])
+                .input_tensor_with_data(
+                    "constant_value",
+                    DType::Bool(BoolStore::Native),
+                    0,
+                    TensorData::new(vec![value], [0usize; 0]),
+                )
+                .output_tensor_bool("output", 2, None)
+                .build_with_graph_data(19);
+            let config = PadProcessor.extract_config(&node, 19).unwrap();
+            assert!(
+                matches!(&config.constant_value, ConstantValueInput::Static(v) if *v == expected)
+            );
+        }
     }
 
     #[test]
