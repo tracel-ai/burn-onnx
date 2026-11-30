@@ -178,6 +178,21 @@ fn convert_nodes_impl(
         // Extract constant from attributes (if Constant node)
         if node.node_type == NodeType::Constant {
             extract_constant_from_attributes(&mut node, state_rc);
+
+            // A value this crate cannot represent was dropped while converting the
+            // attributes. Report why here, since the processor would only see a missing value
+            if node.inputs.is_empty()
+                && let Some((attr_name, reason)) = unsupported_constant_value(node_proto)
+            {
+                return Err(Error::Processing(ProcessError::Custom(format!(
+                    "Constant node with output '{}': attribute '{attr_name}' is not supported: {reason}",
+                    node_proto
+                        .output
+                        .first()
+                        .map(String::as_str)
+                        .unwrap_or_default(),
+                ))));
+            }
         }
 
         // Remap node types based on patterns
@@ -235,6 +250,24 @@ fn convert_nodes_impl(
     }
 
     Ok(())
+}
+
+/// Find the value attribute of a Constant node that could not become constant data, and why
+fn unsupported_constant_value(node_proto: &NodeProto) -> Option<(String, String)> {
+    node_proto
+        .attribute
+        .iter()
+        .filter(|attr| attr.name.starts_with("value") || attr.name == "sparse_value")
+        .find_map(|attr| {
+            let reason = match AttributeValue::try_from(attr.clone()) {
+                Err(crate::proto_conversion::ParseError::VariantNotFound(reason)) => reason,
+                Ok(AttributeValue::String(_) | AttributeValue::Strings(_)) => {
+                    "String tensors not supported".to_string()
+                }
+                Ok(_) => return None,
+            };
+            Some((attr.name.clone(), reason))
+        })
 }
 
 /// Extract constant data from node attributes and move to tensor store
@@ -675,6 +708,78 @@ fn convert_and_remove_add_node(bias_node: &RawNode, current_node: &mut RawNode) 
 mod tests {
     use super::*;
     use crate::node::test_utils::TestNodeBuilder;
+    use crate::protos::{
+        AttributeProto, ModelProto, OperatorSetIdProto, TensorProto, ValueInfoProto,
+        attribute_proto::AttributeType, tensor_proto::DataType,
+    };
+    use protobuf::{Enum, Message};
+
+    /// A model whose only node is a Constant carrying `attr`
+    fn constant_model(attr: AttributeProto) -> Vec<u8> {
+        let mut node = NodeProto::new();
+        node.name = "label".to_string();
+        node.op_type = "Constant".to_string();
+        node.output.push("y".to_string());
+        node.attribute.push(attr);
+
+        let mut output = ValueInfoProto::new();
+        output.name = "y".to_string();
+
+        let mut graph = GraphProto::new();
+        graph.node.push(node);
+        graph.output.push(output);
+
+        let mut opset = OperatorSetIdProto::new();
+        opset.version = 19;
+
+        let mut model = ModelProto::new();
+        model.graph = Some(graph).into();
+        model.opset_import.push(opset);
+        model.write_to_bytes().unwrap()
+    }
+
+    fn parse_error(bytes: &[u8]) -> String {
+        crate::OnnxGraphBuilder::new()
+            .parse_bytes(bytes)
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn string_tensor_constant_names_the_unsupported_value() {
+        let mut tensor = TensorProto::new();
+        tensor.data_type = DataType::STRING.value();
+        tensor.dims.push(1);
+        tensor.string_data.push("TROJAN".into());
+
+        let mut attr = AttributeProto::new();
+        attr.name = "value".to_string();
+        attr.type_ = AttributeType::TENSOR.into();
+        attr.t = Some(tensor).into();
+
+        let message = parse_error(&constant_model(attr));
+        assert!(
+            message.contains(
+                "Constant node with output 'y': attribute 'value' is not supported: \
+                 String tensors not supported"
+            ),
+            "got: {message}"
+        );
+    }
+
+    #[test]
+    fn value_string_constant_names_the_unsupported_value() {
+        let mut attr = AttributeProto::new();
+        attr.name = "value_string".to_string();
+        attr.type_ = AttributeType::STRING.into();
+        attr.s = "TROJAN".into();
+
+        let message = parse_error(&constant_model(attr));
+        assert!(
+            message.contains("attribute 'value_string' is not supported"),
+            "got: {message}"
+        );
+    }
 
     #[test]
     fn should_infer_conv2d_node_from_weights_rank() {
