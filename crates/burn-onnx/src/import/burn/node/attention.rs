@@ -456,15 +456,20 @@ fn forward_burn_attention(
     let bias_tokens = option(bias.is_some(), quote! { score_bias });
 
     // Internal past/present caches are concatenated in the prelude; external caches
-    // pass valid lengths to Burn so the backend can skip padded positions.
-    let cache = if has_lengths(node) {
-        quote! { Some(burn::tensor::module::AttentionCache::new(cache_lengths)) }
+    // pass valid lengths to Burn so the backend can skip padded positions. The lengths
+    // live on the device, so the host-side depth bound is the cache capacity.
+    let (cache_depth, cache) = if has_lengths(node) {
+        (
+            quote! { let depth = k.dims()[2]; },
+            quote! { Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)) },
+        )
     } else {
-        quote! { None }
+        (quote! {}, quote! { None })
     };
     quote! {
         let (#(#output_names,)*) = {
             #body
+            #cache_depth
             let #output_y = burn::tensor::module::attention(q, k, v, #mask_tokens, #bias_tokens, #cache, #options);
             #row_guard
             #reshape_output
@@ -675,13 +680,14 @@ mod tests {
                     (cache_lengths.clone().reshape([batch, 1, 1, 1]) - queries as i64 + rows)
                         .lower_elem(0)
                 };
+                let depth = k.dims()[2];
                 let output = burn::tensor::module::attention(
                     q,
                     k,
                     v,
                     None,
                     None,
-                    Some(burn::tensor::module::AttentionCache::new(cache_lengths)),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
                     burn::tensor::ops::AttentionModuleOptions {
                         scale: None,
                         softcap: None,
@@ -773,13 +779,14 @@ mod tests {
                     .clone()
                     .equal_elem(0)
                     .reshape([q.dims()[0], 1, 1, 1]);
+                let depth = k.dims()[2];
                 let output = burn::tensor::module::attention(
                     q,
                     k,
                     v,
                     None,
                     None,
-                    Some(burn::tensor::module::AttentionCache::new(cache_lengths)),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
                     burn::tensor::ops::AttentionModuleOptions {
                         scale: None,
                         softcap: None,
@@ -863,13 +870,14 @@ mod tests {
                     .clone()
                     .equal_elem(0)
                     .reshape([q.dims()[0], 1, 1, 1]);
+                let depth = k.dims()[2];
                 let output = burn::tensor::module::attention(
                     q,
                     k,
                     v,
                     None,
                     None,
-                    Some(burn::tensor::module::AttentionCache::new(cache_lengths)),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
                     burn::tensor::ops::AttentionModuleOptions {
                         scale: None,
                         softcap: None,
@@ -1004,13 +1012,14 @@ mod tests {
                         .max_dim(3)
                         .equal_elem(f32::NEG_INFINITY)
                 };
+                let depth = k.dims()[2];
                 let output = burn::tensor::module::attention(
                     q,
                     k,
                     v,
                     Some(hide),
                     Some(score_bias),
-                    Some(burn::tensor::module::AttentionCache::new(cache_lengths)),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
                     burn::tensor::ops::AttentionModuleOptions {
                         scale: None,
                         softcap: None,
@@ -1154,13 +1163,14 @@ mod tests {
                         .max_dim(3)
                         .equal_elem(f32::NEG_INFINITY)
                 };
+                let depth = k.dims()[2];
                 let output = burn::tensor::module::attention(
                     q,
                     k,
                     v,
                     Some(hide),
                     Some(score_bias),
-                    Some(burn::tensor::module::AttentionCache::new(cache_lengths)),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
                     burn::tensor::ops::AttentionModuleOptions {
                         scale: None,
                         softcap: None,
