@@ -53,16 +53,21 @@ ONNX_DTYPE_TO_NUMPY = {
     ONNX_BOOL: np.bool_,
 }
 
-NUMPY_DTYPE_TO_STR = {
-    np.dtype("float32"): "float32",
-    np.dtype("float64"): "float64",
-    np.dtype("float16"): "float16",
-    np.dtype("int8"): "int8",
-    np.dtype("int16"): "int16",
-    np.dtype("int32"): "int32",
-    np.dtype("int64"): "int64",
-    np.dtype("uint8"): "uint8",
-    np.dtype("bool"): "bool",
+# Numpy dtype names of tensor inputs the runner's `load_input` understands.
+INPUT_TENSOR_DTYPES = {
+    "float16",
+    "bfloat16",
+    "float32",
+    "float64",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "bool",
 }
 
 # Rust DType string from TensorData.dtype debug output -> numpy dtype.
@@ -93,12 +98,31 @@ RUST_DTYPE_TO_NUMPY = {
 }
 
 
+def _split_top_level(s):
+    """Split on commas outside angle brackets and parentheses, dropping blanks."""
+    items = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch in "<(":
+            depth += 1
+        elif ch in ">)":
+            depth -= 1
+        if ch == "," and depth == 0:
+            items.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    items.append("".join(current))
+    return [item.strip() for item in items if item.strip()]
+
+
 def _parse_forward_signature(rs_source):
     """Parse the forward() method signature from generated Rust source.
 
     Returns (params, return_type) where:
       params: list of (name, rust_type_str) excluding &self
-      return_type: rust_type_str (may be a tuple like "(Tensor<B, 2>, Tensor<B, 1, Int>)")
+      return_type: rust_type_str (may be a tuple like "(Tensor<2>, Tensor<1, Int>)")
     """
     # Match across potential line breaks in the signature
     pattern = re.compile(
@@ -110,325 +134,231 @@ def _parse_forward_signature(rs_source):
         raise BackendIsNotSupposedToImplementIt(
             "Could not parse forward() signature from generated code"
         )
-
-    params_str = m.group(1).strip()
-    return_str = m.group(2).strip()
-
     params = []
-    if params_str:
-        # Split on commas, but not commas inside angle brackets
-        depth = 0
-        current = []
-        for ch in params_str:
-            if ch in "<(":
-                depth += 1
-            elif ch in ">)":
-                depth -= 1
-            if ch == "," and depth == 0:
-                params.append("".join(current).strip())
-                current = []
-            else:
-                current.append(ch)
-        if current:
-            params.append("".join(current).strip())
-
-        # Parse "name: Type" pairs
-        parsed = []
-        for p in params:
-            p = p.strip()
-            if not p:
-                continue
-            name, ty = p.split(":", 1)
-            parsed.append((name.strip(), ty.strip()))
-        params = parsed
-
-    return params, return_str
+    for param in _split_top_level(m.group(1)):
+        name, ty = param.split(":", 1)
+        params.append((name.strip(), ty.strip()))
+    return params, m.group(2).strip()
 
 
 def _parse_return_types(return_str):
     """Parse return type string into a list of individual types.
 
-    "Tensor<B, 4>" -> ["Tensor<B, 4>"]
-    "(Tensor<B, 2, Int>, Tensor<B, 1>)" -> ["Tensor<B, 2, Int>", "Tensor<B, 1>"]
+    "Tensor<4>" -> ["Tensor<4>"]
+    "(Tensor<2, Int>, Tensor<1>)" -> ["Tensor<2, Int>", "Tensor<1>"]
     """
     s = return_str.strip()
     if s.startswith("(") and s.endswith(")"):
         s = s[1:-1]
-
-    # Split on top-level commas
-    types = []
-    depth = 0
-    current = []
-    for ch in s:
-        if ch in "<(":
-            depth += 1
-        elif ch in ">)":
-            depth -= 1
-        if ch == "," and depth == 0:
-            types.append("".join(current).strip())
-            current = []
-        else:
-            current.append(ch)
-    if current:
-        types.append("".join(current).strip())
-
-    return types
+    return _split_top_level(s)
 
 
 def _rust_type_category(ty):
     """Classify a Rust type string.
 
     Returns one of: "float_tensor", "int_tensor", "bool_tensor",
-                    "scalar_f32", "scalar_f64", "scalar_i64", "scalar_i32",
-                    "scalar_bool", "unknown"
+    "scalar_bool", "scalar" (a numeric native scalar) or "unknown".
     """
     if ty.startswith("Tensor<"):
         if "Bool" in ty:
             return "bool_tensor"
-        elif "Int" in ty:
+        if "Int" in ty:
             return "int_tensor"
-        else:
-            return "float_tensor"
-    scalar_map = {
-        "f32": "scalar_f32",
-        "f64": "scalar_f64",
-        "i64": "scalar_i64",
-        "i32": "scalar_i32",
-        "bool": "scalar_bool",
-    }
-    return scalar_map.get(ty, "unknown")
+        return "float_tensor"
+    if ty == "bool":
+        return "scalar_bool"
+    if ty in _SCALAR_RUST_TO_NUMPY:
+        return "scalar"
+    return "unknown"
 
 
 def _tensor_rank(ty):
-    """Extract rank N from "Tensor<B, N>" or "Tensor<B, N, Int>"."""
-    m = re.search(r"Tensor<\s*B\s*,\s*(\d+)", ty)
+    """Extract rank N from "Tensor<N>" or "Tensor<N, Int>"."""
+    m = re.search(r"Tensor<\s*(\d+)", ty)
     if m:
         return int(m.group(1))
     return None
 
 
+# Native scalar Rust types the runner can decode with `from_le_bytes`, and the
+# numpy dtype the Python side casts each input to before writing it.
+_SCALAR_RUST_TO_NUMPY = {
+    "f32": np.float32,
+    "f64": np.float64,
+    "i8": np.int8,
+    "i16": np.int16,
+    "i32": np.int32,
+    "i64": np.int64,
+    "u8": np.uint8,
+    "u16": np.uint16,
+    "u32": np.uint32,
+    "u64": np.uint64,
+}
+
+_TENSOR_KIND_SUFFIX = {
+    "float_tensor": "",
+    "int_tensor": ", Int",
+    "bool_tensor": ", Bool",
+}
+
+
 def _gen_read_input(idx, name, rust_type):
     """Generate Rust code to read one input from the manifest.
 
-    The emitted `Tensor::from_data` calls all pin the tensor's runtime dtype
-    via `(&device, burn::tensor::DType::X)`. Leaving the second argument as
-    a bare `&device` would let burn's `from_data` convert the TensorData to
-    the backend's default Int/Float element type, which varies across
-    backends and can silently truncate an int64 source tensor (for example
-    when the backend's default IntElem is narrower than i64). That also
-    violates the project's "explicit dtypes in generated code" rule (see
-    .claude/CLAUDE.md). The numpy inputs are cast to the matching precision
-    on the Python side before serialization (see `_CATEGORY_TO_NUMPY`), so
-    these dtype constants are the correct runtime width for each branch.
+    Tensor inputs are loaded from raw bytes in the dtype the test supplied
+    (the ONNX input dtype), which is also the dtype the generated forward()
+    expects. `load_input` pins that dtype on the device, so nothing depends
+    on the device's default float or int dtype.
     """
     cat = _rust_type_category(rust_type)
-    rank = _tensor_rank(rust_type)
-
-    if cat == "float_tensor":
+    if cat in _TENSOR_KIND_SUFFIX:
+        rank = _tensor_rank(rust_type)
+        kind = _TENSOR_KIND_SUFFIX[cat]
         return (
             f"    let {name} = {{\n"
-            f"        let info = &manifest.inputs[{idx}];\n"
-            f"        let bytes = std::fs::read(&info.file).expect(\"read input\");\n"
-            f"        let values: Vec<f32> = bytes.chunks_exact(4)\n"
-            f"            .map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();\n"
-            f"        Tensor::<B, {rank}>::from_data(\n"
-            f"            TensorData::new(values, info.shape.clone()),\n"
-            f"            (&device, burn::tensor::DType::F32),\n"
-            f"        )\n"
+            f"        let data = load_input(&manifest.inputs[{idx}]);\n"
+            f"        let dtype = data.dtype();\n"
+            f"        Tensor::<{rank}{kind}>::from_data(data, (&device, dtype))\n"
             f"    }};\n"
         )
-    elif cat == "int_tensor":
+    if cat == "scalar_bool":
+        return f"    let {name} = read_bytes(&manifest.inputs[{idx}])[0] != 0;\n"
+    if rust_type in _SCALAR_RUST_TO_NUMPY:
         return (
-            f"    let {name} = {{\n"
-            f"        let info = &manifest.inputs[{idx}];\n"
-            f"        let bytes = std::fs::read(&info.file).expect(\"read input\");\n"
-            f"        let values: Vec<i64> = bytes.chunks_exact(8)\n"
-            f"            .map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect();\n"
-            f"        Tensor::<B, {rank}, Int>::from_data(\n"
-            f"            TensorData::new(values, info.shape.clone()),\n"
-            f"            (&device, burn::tensor::DType::I64),\n"
-            f"        )\n"
-            f"    }};\n"
+            f"    let {name} = {rust_type}::from_le_bytes(\n"
+            f"        read_bytes(&manifest.inputs[{idx}]).try_into().unwrap(),\n"
+            f"    );\n"
         )
-    elif cat == "bool_tensor":
-        return (
-            f"    let {name} = {{\n"
-            f"        let info = &manifest.inputs[{idx}];\n"
-            f"        let bytes = std::fs::read(&info.file).expect(\"read input\");\n"
-            f"        let values: Vec<bool> = bytes.iter().map(|&b| b != 0).collect();\n"
-            f"        Tensor::<B, {rank}, Bool>::from_data(\n"
-            f"            TensorData::new(values, info.shape.clone()),\n"
-            f"            (&device, burn::tensor::DType::Bool(burn::tensor::BoolStore::Native)),\n"
-            f"        )\n"
-            f"    }};\n"
-        )
-    elif cat in ("scalar_i64", "scalar_i32", "scalar_f32", "scalar_f64"):
-        # Fixed-size native scalar: validate length then decode.
-        scalar_info = {
-            "scalar_i64": ("i64", 8),
-            "scalar_i32": ("i32", 4),
-            "scalar_f32": ("f32", 4),
-            "scalar_f64": ("f64", 8),
-        }[cat]
-        rust_ty, nbytes = scalar_info
-        return (
-            f"    let {name} = {{\n"
-            f"        let info = &manifest.inputs[{idx}];\n"
-            f"        let bytes = std::fs::read(&info.file).expect(\"read input\");\n"
-            f"        assert_eq!(bytes.len(), {nbytes}, \"expected {nbytes} bytes for {rust_ty}\");\n"
-            f"        {rust_ty}::from_le_bytes(bytes[..{nbytes}].try_into().unwrap())\n"
-            f"    }};\n"
-        )
-    elif cat == "scalar_bool":
-        return (
-            f"    let {name} = {{\n"
-            f"        let info = &manifest.inputs[{idx}];\n"
-            f"        let bytes = std::fs::read(&info.file).expect(\"read input\");\n"
-            f"        assert!(!bytes.is_empty(), \"expected at least 1 byte for bool\");\n"
-            f"        bytes[0] != 0\n"
-            f"    }};\n"
-        )
-    else:
-        raise BackendIsNotSupposedToImplementIt(
-            f"Unsupported input type: {rust_type}"
-        )
+    raise BackendIsNotSupposedToImplementIt(f"Unsupported input type: {rust_type}")
 
 
 def _gen_write_output(idx, var_expr, rust_type):
     """Generate Rust code to write one output."""
     cat = _rust_type_category(rust_type)
-
-    if cat in ("float_tensor", "int_tensor", "bool_tensor"):
+    if cat in _TENSOR_KIND_SUFFIX:
         return (
-            f"    {{\n"
-            f"        let data = {var_expr}.to_data();\n"
-            f"        let shape: Vec<usize> = data.shape().iter().copied().collect();\n"
-            f"        let dtype = format!(\"{{:?}}\", data.dtype()).to_lowercase();\n"
-            f"        let path = format!(\"{{output_dir}}/output_{idx}.bin\");\n"
-            f"        std::fs::write(&path, data.as_bytes()).expect(\"write output\");\n"
-            f"        out_infos.push(serde_json::json!({{\"file\": path, \"shape\": shape, \"dtype\": dtype}}));\n"
-            f"    }}\n"
+            f"    write_tensor(output_dir, {idx}, {var_expr}.to_data(), &mut outs);\n"
         )
-    elif cat in ("scalar_f32", "scalar_f64", "scalar_i64", "scalar_i32"):
-        dtype_str = {
-            "scalar_f32": "float32",
-            "scalar_f64": "float64",
-            "scalar_i64": "int64",
-            "scalar_i32": "int32",
-        }[cat]
-        return (
-            f"    {{\n"
-            f"        let path = format!(\"{{output_dir}}/output_{idx}.bin\");\n"
-            f"        std::fs::write(&path, {var_expr}.to_le_bytes()).expect(\"write output\");\n"
-            f"        out_infos.push(serde_json::json!({{\"file\": path, \"shape\": [], \"dtype\": \"{dtype_str}\"}}));\n"
-            f"    }}\n"
-        )
-    elif cat == "scalar_bool":
-        # bool has no to_le_bytes(); write a single 0/1 byte.
-        return (
-            f"    {{\n"
-            f"        let path = format!(\"{{output_dir}}/output_{idx}.bin\");\n"
-            f"        std::fs::write(&path, [u8::from({var_expr})]).expect(\"write output\");\n"
-            f"        out_infos.push(serde_json::json!({{\"file\": path, \"shape\": [], \"dtype\": \"bool\"}}));\n"
-            f"    }}\n"
-        )
+    if cat == "scalar_bool":
+        bytes_expr = f"[u8::from({var_expr})]"
+    elif cat == "scalar":
+        bytes_expr = f"{var_expr}.to_le_bytes()"
     else:
-        raise BackendIsNotSupposedToImplementIt(
-            f"Unsupported output type: {rust_type}"
-        )
+        raise BackendIsNotSupposedToImplementIt(f"Unsupported output type: {rust_type}")
+    return (
+        f"    write_output(output_dir, {idx}, &{bytes_expr}, &[], "
+        f'"{rust_type}", &mut outs);\n'
+    )
 
 
-def _generate_main_rs(rs_source, bpk_path):
+# Fixed part of the generated main.rs: manifest types and I/O helpers. The
+# input dtype names are the numpy names `_write_input_manifest` writes.
+_MAIN_RS_PRELUDE = r"""#[path = "model.rs"]
+mod model;
+
+use burn::prelude::*;
+use burn::tensor::{BoolStore, DType, Device, TensorData};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Manifest {
+    inputs: Vec<InputInfo>,
+    bpk_path: String,
+}
+
+#[derive(Deserialize)]
+struct InputInfo {
+    file: String,
+    shape: Vec<usize>,
+    dtype: String,
+}
+
+#[allow(dead_code)]
+fn read_bytes(info: &InputInfo) -> Vec<u8> {
+    std::fs::read(&info.file).expect("read input")
+}
+
+#[allow(dead_code)]
+fn load_input(info: &InputInfo) -> TensorData {
+    let dtype = match info.dtype.as_str() {
+        "float16" => DType::F16,
+        "bfloat16" => DType::BF16,
+        "float32" => DType::F32,
+        "float64" => DType::F64,
+        "int8" => DType::I8,
+        "int16" => DType::I16,
+        "int32" => DType::I32,
+        "int64" => DType::I64,
+        "uint8" => DType::U8,
+        "uint16" => DType::U16,
+        "uint32" => DType::U32,
+        "uint64" => DType::U64,
+        "bool" => DType::Bool(BoolStore::Native),
+        other => panic!("unsupported input dtype {other}"),
+    };
+    TensorData::from_bytes_vec(read_bytes(info), info.shape.clone(), dtype)
+}
+
+fn write_output(
+    dir: &str,
+    idx: usize,
+    bytes: &[u8],
+    shape: &[usize],
+    dtype: &str,
+    outs: &mut Vec<serde_json::Value>,
+) {
+    let path = format!("{dir}/output_{idx}.bin");
+    std::fs::write(&path, bytes).expect("write output");
+    outs.push(serde_json::json!({"file": path, "shape": shape, "dtype": dtype}));
+}
+
+#[allow(dead_code)]
+fn write_tensor(
+    dir: &str,
+    idx: usize,
+    data: TensorData,
+    outs: &mut Vec<serde_json::Value>,
+) {
+    let shape: Vec<usize> = data.shape().iter().copied().collect();
+    let dtype = format!("{:?}", data.dtype()).to_lowercase();
+    write_output(dir, idx, data.as_bytes(), &shape, &dtype, outs);
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let manifest_path = &args[1];
+    let output_dir = args[2].as_str();
+    let manifest = std::fs::read_to_string(manifest_path).expect("read manifest");
+    let manifest: Manifest = serde_json::from_str(&manifest).expect("parse manifest");
+    let device: Device = Default::default();
+    let model = model::Model::from_file(&manifest.bpk_path, &device);
+"""
+
+_MAIN_RS_EPILOGUE = """    let manifest = serde_json::json!({"outputs": outs});
+    std::fs::write(format!("{output_dir}/manifest.json"), manifest.to_string())
+        .expect("write manifest");
+}
+"""
+
+
+def _generate_main_rs(rs_source):
     """Generate a main.rs harness from the parsed forward() signature."""
     params, return_str = _parse_forward_signature(rs_source)
     return_types = _parse_return_types(return_str)
-    is_tuple = len(return_types) > 1
 
-    lines = [
-        "#[path = \"model.rs\"]",
-        "mod model;",
-        "",
-        "use burn::prelude::*;",
-        "use burn::tensor::TensorData;",
-        "use burn::backend::Flex;",
-        "use serde::Deserialize;",
-        "",
-        "type B = Flex;",
-        "",
-        "#[derive(Deserialize)]",
-        "struct Manifest {",
-        "    inputs: Vec<InputInfo>,",
-        "    bpk_path: String,",
-        "}",
-        "",
-        "#[derive(Deserialize)]",
-        "struct InputInfo {",
-        "    file: String,",
-        "    shape: Vec<usize>,",
-        "    #[allow(dead_code)]",
-        "    dtype: String,",
-        "}",
-        "",
-        "fn main() {",
-        "    let args: Vec<String> = std::env::args().collect();",
-        "    let manifest_path = &args[1];",
-        "    let output_dir = &args[2];",
-        "",
-        "    let manifest: Manifest = serde_json::from_str(",
-        "        &std::fs::read_to_string(manifest_path).expect(\"read manifest\")",
-        "    ).expect(\"parse manifest\");",
-        "",
-        "    let device = <B as burn::tensor::backend::Backend>::Device::default();",
-        "    let model = model::Model::<B>::from_file(&manifest.bpk_path, &device);",
-        "",
-    ]
-
-    # Generate input reads
-    for idx, (name, rust_type) in enumerate(params):
-        lines.append(_gen_read_input(idx, name, rust_type))
-
-    # Generate forward call
-    param_names = ", ".join(name for name, _ in params)
-
-    if is_tuple:
-        var_names = ", ".join(f"out_{i}" for i in range(len(return_types)))
-        lines.append(f"    let ({var_names}) = model.forward({param_names});")
-    else:
-        lines.append(f"    let out_0 = model.forward({param_names});")
-
-    lines.append("")
-    lines.append("    let mut out_infos: Vec<serde_json::Value> = Vec::new();")
-
-    # Generate output writes
-    for idx, rt in enumerate(return_types):
-        lines.append(_gen_write_output(idx, f"out_{idx}", rt))
-
-    # Write output manifest
-    lines.append(
-        '    let manifest = serde_json::json!({"outputs": out_infos});'
+    parts = [_MAIN_RS_PRELUDE]
+    parts.extend(_gen_read_input(i, name, ty) for i, (name, ty) in enumerate(params))
+    args = ", ".join(name for name, _ in params)
+    outs = ", ".join(f"out_{i}" for i in range(len(return_types)))
+    if len(return_types) > 1:
+        outs = f"({outs})"
+    parts.append(f"    let {outs} = model.forward({args});\n")
+    parts.append("    let mut outs: Vec<serde_json::Value> = Vec::new();\n")
+    parts.extend(
+        _gen_write_output(i, f"out_{i}", ty) for i, ty in enumerate(return_types)
     )
-    lines.append(
-        '    std::fs::write(format!("{output_dir}/manifest.json"), manifest.to_string()).expect("write manifest");'
-    )
-    lines.append("}")
-    lines.append("")
-
-    return "\n".join(lines)
-
-
-# Numpy dtype expected by the Rust runner for each input category.
-# The generated main.rs reads fixed types (f32 for float tensors, i64 for int
-# tensors, etc.), so numpy inputs must be cast to match before serialization.
-_CATEGORY_TO_NUMPY = {
-    "float_tensor": np.float32,
-    "int_tensor": np.int64,
-    "bool_tensor": np.bool_,
-    "scalar_f32": np.float32,
-    "scalar_f64": np.float64,
-    "scalar_i64": np.int64,
-    "scalar_i32": np.int32,
-    "scalar_bool": np.bool_,
-}
+    parts.append(_MAIN_RS_EPILOGUE)
+    return "".join(parts)
 
 
 def _serialize_input(arr, path):
@@ -438,42 +368,47 @@ def _serialize_input(arr, path):
         f.write(arr.tobytes())
 
 
-def _write_input_manifest(inputs, input_types, input_dir, bpk_path, manifest_path):
-    """Write the input manifest JSON, casting inputs to the runner's expected dtype.
+def _input_array(arr, rust_type):
+    """Return the array to serialize for one forward() parameter.
 
-    `input_types` is a list of parsed Rust type strings from the forward()
-    signature, one per input. Each numpy array is cast to the dtype the runner
-    expects (e.g. float tensors -> f32) to avoid byte-level corruption.
+    Tensors keep the dtype the test supplied; the runner loads them as-is.
+    Native scalars are cast to the parameter's Rust type, and a lossy cast
+    (e.g. an out-of-range uint64 into i64) skips the test rather than feed
+    the model a different value.
     """
-    input_infos = []
-    for i, (arr, rust_type) in enumerate(zip(inputs, input_types)):
-        arr = np.asarray(arr)
-        cat = _rust_type_category(rust_type)
-        target = _CATEGORY_TO_NUMPY.get(cat)
-        if target is None:
+    arr = np.asarray(arr)
+    cat = _rust_type_category(rust_type)
+    if cat in _TENSOR_KIND_SUFFIX:
+        if arr.dtype.name not in INPUT_TENSOR_DTYPES:
             raise BackendIsNotSupposedToImplementIt(
-                f"Unsupported input type for serialization: {rust_type}"
+                f"Unsupported input dtype {arr.dtype} for {rust_type}"
             )
-        if arr.dtype != np.dtype(target):
-            # A lossy cast (e.g. uint64 -> int64 with out-of-range values)
-            # means the runner can't represent this input faithfully; surface
-            # it as a skip rather than producing garbage inference.
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", RuntimeWarning)
-                try:
-                    arr = arr.astype(target)
-                except RuntimeWarning as w:
-                    raise BackendIsNotSupposedToImplementIt(
-                        f"Lossy input cast {arr.dtype} -> {np.dtype(target)}: {w}"
-                    )
+        return arr
+    target = np.bool_ if cat == "scalar_bool" else _SCALAR_RUST_TO_NUMPY[rust_type]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        try:
+            return arr.astype(target)
+        except RuntimeWarning as w:
+            raise BackendIsNotSupposedToImplementIt(
+                f"Lossy input cast {arr.dtype} -> {np.dtype(target)}: {w}"
+            ) from w
+
+
+def _write_input_manifest(inputs, input_types, input_dir, bpk_path, manifest_path):
+    """Write each input as raw bytes and describe them in a JSON manifest."""
+    if len(inputs) != len(input_types):
+        raise BackendIsNotSupposedToImplementIt(
+            f"Got {len(inputs)} inputs, forward() takes {len(input_types)}"
+        )
+    input_infos = []
+    for i, (arr, rust_type) in enumerate(zip(inputs, input_types, strict=True)):
+        arr = _input_array(arr, rust_type)
         file_path = os.path.join(input_dir, f"input_{i}.bin")
         _serialize_input(arr, file_path)
-        dtype_str = NUMPY_DTYPE_TO_STR.get(arr.dtype, str(arr.dtype))
-        input_infos.append({
-            "file": file_path,
-            "shape": list(arr.shape),
-            "dtype": dtype_str,
-        })
+        input_infos.append(
+            {"file": file_path, "shape": list(arr.shape), "dtype": arr.dtype.name}
+        )
 
     manifest = {"inputs": input_infos, "bpk_path": bpk_path}
     with open(manifest_path, "w") as f:
@@ -515,10 +450,8 @@ def _read_output_manifest(output_dir):
         dtype = _resolve_rust_dtype(info["dtype"])
         with open(info["file"], "rb") as f:
             raw = np.frombuffer(f.read(), dtype=dtype)
-        shape = info["shape"]
-        if shape:
-            raw = raw.reshape(shape)
-        outputs.append(raw)
+        # An empty shape is a 0-d scalar, which is what ONNX expects there.
+        outputs.append(raw.reshape(info["shape"]))
 
     return outputs
 
@@ -527,12 +460,14 @@ class BurnOnnxBackendRep(BackendRep):
     """Holds a compiled burn-onnx model binary ready for inference."""
 
     def __init__(self, binary_path, bpk_path, work_dir, input_types):
+        """Store the compiled binary and what run() needs to feed it."""
         self._binary = binary_path
         self._bpk = bpk_path
         self._work_dir = work_dir
         self._input_types = input_types
 
     def run(self, inputs, **kwargs):
+        """Serialize inputs, run the model binary, and read its outputs back."""
         input_dir = os.path.join(self._work_dir, "inputs")
         output_dir = os.path.join(self._work_dir, "outputs")
         os.makedirs(input_dir, exist_ok=True)
@@ -549,8 +484,8 @@ class BurnOnnxBackendRep(BackendRep):
                 capture_output=True,
                 timeout=INFERENCE_TIMEOUT,
             )
-        except subprocess.TimeoutExpired:
-            raise BackendIsNotSupposedToImplementIt("Inference timed out")
+        except subprocess.TimeoutExpired as e:
+            raise BackendIsNotSupposedToImplementIt("Inference timed out") from e
 
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace")
@@ -567,7 +502,7 @@ class BurnOnnxBackendRep(BackendRep):
             shutil.rmtree(output_dir, ignore_errors=True)
 
     def __del__(self):
-        # Best-effort cleanup: the test harness creates thousands of reps.
+        """Remove the work dir; the test harness creates thousands of reps."""
         work_dir = getattr(self, "_work_dir", None)
         if work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -578,21 +513,23 @@ class BurnOnnxBackend(Backend):
 
     @classmethod
     def is_compatible(cls, model, device="CPU", **kwargs):
+        """Report every model as compatible; prepare() skips what it cannot run."""
         return True
 
     @classmethod
     def prepare(cls, model, device="CPU", **kwargs):
+        """Generate, compile and return a runnable representation of the model."""
         work_dir = tempfile.mkdtemp(prefix="burn_onnx_")
         try:
             return cls._prepare_impl(model, work_dir)
         except BackendIsNotSupposedToImplementIt:
             shutil.rmtree(work_dir, ignore_errors=True)
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any prepare failure is a skip
             shutil.rmtree(work_dir, ignore_errors=True)
             raise BackendIsNotSupposedToImplementIt(
                 f"Model preparation failed: {e}"
-            )
+            ) from e
 
     @classmethod
     def _prepare_impl(cls, model, work_dir):
@@ -611,9 +548,7 @@ class BurnOnnxBackend(Backend):
         )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace")
-            raise BackendIsNotSupposedToImplementIt(
-                f"onnx2burn failed: {stderr[:500]}"
-            )
+            raise BackendIsNotSupposedToImplementIt(f"onnx2burn failed: {stderr[:500]}")
 
         # 3. Find generated files (sorted for determinism; fail fast on
         # unexpected multiplicity)
@@ -638,7 +573,7 @@ class BurnOnnxBackend(Backend):
         params, _ = _parse_forward_signature(rs_source)
         input_types = [ty for _, ty in params]
 
-        main_rs = _generate_main_rs(rs_source, bpk_path)
+        main_rs = _generate_main_rs(rs_source)
 
         # 5. Copy to runner project
         runner_src = os.path.join(RUNNER_DIR, "src")
@@ -655,8 +590,10 @@ class BurnOnnxBackend(Backend):
         )
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace")
+            # Skip cargo's "Compiling ..." preamble so the reason shows the error.
+            first_error = max(stderr.find("error"), 0)
             raise BackendIsNotSupposedToImplementIt(
-                f"Cargo build failed: {stderr[:1000]}"
+                f"Cargo build failed: {stderr[first_error : first_error + 1000]}"
             )
 
         binary = os.path.join(RUNNER_DIR, "target", "debug", "burn-onnx-runner")
@@ -667,11 +604,13 @@ class BurnOnnxBackend(Backend):
 
     @classmethod
     def run_model(cls, model, inputs, device="CPU", **kwargs):
+        """Prepare then run a model in one call."""
         rep = cls.prepare(model, device, **kwargs)
         return rep.run(inputs)
 
     @classmethod
     def supports_device(cls, device):
+        """Return whether the backend supports the given device (CPU only)."""
         return device == "CPU"
 
 
