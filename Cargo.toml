@@ -94,11 +94,11 @@ thiserror = { version = "2", default-features = false }
 toml = { version = "1.1.2", default-features = false, features = ["parse", "serde"] }
 
 ### For development against a pinned Burn revision. ###
-# burn = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "1080df8580d81ff8ce8656e471139bfe1164b01e" }
-# burn-flex = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "1080df8580d81ff8ce8656e471139bfe1164b01e" }
-# burn-pack = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "1080df8580d81ff8ce8656e471139bfe1164b01e" }
-# burn-store = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "1080df8580d81ff8ce8656e471139bfe1164b01e" }
-# burn-tensor = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "1080df8580d81ff8ce8656e471139bfe1164b01e" }
+# burn = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "6f5bdd72c0b69d45c3c638882cc3be0c436fa4b5" }
+# burn-flex = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "6f5bdd72c0b69d45c3c638882cc3be0c436fa4b5" }
+# burn-pack = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "6f5bdd72c0b69d45c3c638882cc3be0c436fa4b5" }
+# burn-store = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "6f5bdd72c0b69d45c3c638882cc3be0c436fa4b5" }
+# burn-tensor = { git = "https://github.com/tracel-ai/burn", default-features = false, rev = "6f5bdd72c0b69d45c3c638882cc3be0c436fa4b5" }
 
 ### For local development. ###
 # burn = { path = "../burn/crates/burn", default-features = false }
