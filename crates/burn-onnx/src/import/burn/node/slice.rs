@@ -364,7 +364,7 @@ fn generate_tensor_slice(
                             let axis_idx = axes[i] as usize;
                             if axis_idx < rank {
                                 let idx = proc_macro2::Literal::usize_unsuffixed(i);
-                                let end = ends[i].to_tokens();
+                                let end = open_end_tokens(ends[i]);
                                 ranges[axis_idx] = quote! { #start_name[#idx]..#end };
                             }
                         }
@@ -374,7 +374,7 @@ fn generate_tensor_slice(
                         let num_dims = start_rank.min(&ends_len).min(&rank);
                         for (i, range) in ranges.iter_mut().enumerate().take(*num_dims) {
                             let idx = proc_macro2::Literal::usize_unsuffixed(i);
-                            let end = ends[i].to_tokens();
+                            let end = open_end_tokens(ends[i]);
                             *range = quote! { #start_name[#idx]..#end };
                         }
                     }
@@ -459,11 +459,7 @@ fn axis_range(start: i64, end: i64, step: i64, dim: Option<usize>) -> Option<Tok
         bound_tokens(start)
     };
     // i64::MAX means "to the end".
-    let end = if end == i64::MAX {
-        quote! {}
-    } else {
-        bound_tokens(end)
-    };
+    let end = open_end_tokens(end);
     let step = if step == 1 {
         quote! {}
     } else {
@@ -707,6 +703,17 @@ fn bound_tokens(value: i64) -> TokenStream {
     } else {
         let lit = Literal::i64_suffixed(value);
         quote! { #lit }
+    }
+}
+
+/// End bound of a forward range: `i64::MAX` means "to the end" and becomes an
+/// open range, since the 19-digit literal wraps to -1 as an `isize` on 32-bit
+/// targets (wasm32, armv7).
+fn open_end_tokens(end: i64) -> TokenStream {
+    if end == i64::MAX {
+        quote! {}
+    } else {
+        bound_tokens(end)
     }
 }
 
@@ -1563,6 +1570,32 @@ mod tests {
         pub fn forward(&self, array: Tensor<2>, stop: i64) -> Tensor<2> {
             let segment = array.slice(s![5.. (stop as usize), ..]);
             segment
+        }
+        ");
+    }
+
+    #[test]
+    fn test_slice_runtime_start_i64_max_end_is_open() {
+        let config = SliceConfig {
+            starts: SliceInput::Runtime(RuntimeInputRef {
+                name: "begin".to_string(),
+                input_index: 1,
+            }),
+            ends: SliceInput::Static(vec![i64::MAX]),
+            axes: Some(SliceInput::Static(vec![0])),
+            steps: None,
+        };
+        let node = SliceNodeBuilder::new("slice1")
+            .input_tensor("tensor", 2, DType::F32)
+            .input_shape("begin", 1)
+            .output_tensor("chunk", 2, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, tensor: Tensor<2>, begin: [i64; 1]) -> Tensor<2> {
+            let chunk = tensor.slice(s![begin[0].., ..]);
+            chunk
         }
         ");
     }
