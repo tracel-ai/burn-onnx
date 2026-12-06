@@ -49,13 +49,19 @@ incremental builds only recompile the generated model code.
 
 ## Files
 
-| File            | Purpose                                       | Destination in scoreboard repo         |
-| --------------- | --------------------------------------------- | -------------------------------------- |
-| `backend.py`    | Python ONNX Backend wrapper                   | `backends/burn-onnx/backend.py`        |
-| `runner/`       | Rust template project (pre-compiled deps)     | `backends/burn-onnx/runner/`           |
-| `Dockerfile`    | Docker build for CI                           | `runtimes/burn-onnx/stable/Dockerfile` |
-| `config.json`   | Config entry (merge into `setup/config.json`) | `setup/config.json`                    |
-| `test_local.py` | Local test runner (not submitted upstream)    | N/A                                    |
+| File            | Purpose                                       | Destination in scoreboard repo             |
+| --------------- | --------------------------------------------- | ------------------------------------------ |
+| `Dockerfile`    | Docker build for CI                           | `runtimes/burn-onnx/stable/Dockerfile`     |
+| `config.json`   | Config entry (merge into `setup/config.json`) | `setup/config.json`                        |
+| `job.yml`       | Workflow job and download step                | `.github/workflows/benchmark-backends.yml` |
+| `backend.py`    | Python ONNX Backend wrapper                   | none, used from this repo                  |
+| `runner/`       | Rust template project (pre-compiled deps)     | none, used from this repo                  |
+| `test_local.py` | Local test runner                             | none                                       |
+
+The Dockerfile clones burn-onnx at `BURN_ONNX_REV` and takes `backend.py` and `runner/` from that
+checkout, next to the `onnx2burn` it builds. A copy of the runner in the scoreboard repo would keep
+its burn version while burn-onnx moves on, and every generated model would then fail to compile
+(which the scoreboard reports as skips, not failures).
 
 ## Local Testing
 
@@ -81,14 +87,17 @@ uv run python test_local.py -k "not _cuda" -v          # all CPU tests
 uv run python test_local.py --collect-only              # list tests
 ```
 
-## Preliminary Results
+## Results
 
-From a 200-test evenly-sampled run across all 1599 CPU tests:
+Full CPU run on 2026-12-04 (burn-onnx `2fdfb7ab`, onnx 1.23.2, the scoreboard's own
+`test/test_backend.py`), 2033 tests:
 
-- 180/200 passed (90%)
-- ~1 second per test (incremental compile + inference)
-- Estimated full suite: ~27 minutes, well within 90-minute scoreboard timeout
-- Failures are in burn-onnx op correctness (reduce ops, resize, tril), not integration issues
+- 1371 passed, 32 failed, 630 skipped
+- 23 minutes on an M3 Max (16 cores), inside the 90-minute job timeout (a GitHub runner is slower,
+  and the Docker build adds the burn compile on top)
+- Failures are mostly ONNX 1.23 cases that `onnx-official-tests` does not vendor yet (attention
+  local windows, out-of-range BitShift amounts), and random ops (Bernoulli, training-mode Dropout)
+  whose outputs are not deterministic
 
 ## Known Blockers / Considerations
 
