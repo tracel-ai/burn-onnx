@@ -49,19 +49,23 @@ incremental builds only recompile the generated model code.
 
 ## Files
 
-| File            | Purpose                                       | Destination in scoreboard repo             |
-| --------------- | --------------------------------------------- | ------------------------------------------ |
-| `Dockerfile`    | Docker build for CI                           | `runtimes/burn-onnx/stable/Dockerfile`     |
-| `config.json`   | Config entry (merge into `setup/config.json`) | `setup/config.json`                        |
-| `job.yml`       | Workflow job and download step                | `.github/workflows/benchmark-backends.yml` |
-| `backend.py`    | Python ONNX Backend wrapper                   | none, used from this repo                  |
-| `runner/`       | Rust template project (pre-compiled deps)     | none, used from this repo                  |
-| `test_local.py` | Local test runner                             | none                                       |
+| File            | Purpose                                       | Destination in scoreboard repo              |
+| --------------- | --------------------------------------------- | ------------------------------------------- |
+| `Dockerfile`    | Docker build for CI                           | `runtimes/burn-onnx/development/Dockerfile` |
+| `config.json`   | Config entry (merge into `setup/config.json`) | `setup/config.json`                         |
+| `job.yml`       | Workflow job and download step                | `.github/workflows/benchmark-backends.yml`  |
+| `backend.py`    | Python ONNX Backend wrapper                   | none, used from this repo                   |
+| `runner/`       | Rust template project (pre-compiled deps)     | none, used from this repo                   |
+| `test_local.py` | Local test runner                             | none                                        |
 
 The Dockerfile clones burn-onnx at `BURN_ONNX_REV` and takes `backend.py` and `runner/` from that
 checkout, next to the `onnx2burn` it builds. A copy of the runner in the scoreboard repo would keep
 its burn version while burn-onnx moves on, and every generated model would then fail to compile
 (which the scoreboard reports as skips, not failures).
+
+Because `BURN_ONNX_REV` defaults to `main`, the backend is registered in the scoreboard's
+`development` section. `stable` is for release builds; a stable entry would pin `BURN_ONNX_REV` to
+a release tag that contains the current harness.
 
 ## Local Testing
 
