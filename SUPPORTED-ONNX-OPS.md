@@ -12,6 +12,10 @@ Every supported operator handles all ONNX opset versions it exists in (1 through
 as `com.microsoft`, can still be imported by registering a custom op hook; see
 [Custom Operators](README.md#custom-operators).
 
+For per-test results against the official ONNX backend tests, compared with other ONNX backends,
+see the [ONNX Backend Scoreboard](https://onnx.ai/backend-scoreboard/index_dev.html) (updated
+nightly from `main`).
+
 | ONNX OP                          | Import Support | Burn Support |
 |----------------------------------|:--------------:|:------------:|
 | [Abs][1]                         | ✅             | ✅           |

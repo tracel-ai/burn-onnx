@@ -14,6 +14,7 @@ framework.**
 [Docs](https://docs.rs/burn-onnx) | [Burn Book](https://burn.dev/books/burn/onnx-import.html) |
 [Supported Operators](https://github.com/tracel-ai/burn-onnx/blob/main/SUPPORTED-ONNX-OPS.md) |
 [Examples](https://github.com/tracel-ai/burn-onnx/tree/main/examples) |
+[ONNX Scoreboard](https://onnx.ai/backend-scoreboard/index_dev.html) |
 [Discord](https://discord.gg/uPEBbYYDB6)
 
 </div>
@@ -264,6 +265,10 @@ covers each phase in detail.
   [ONNX backend node tests](https://github.com/tracel-ai/burn-onnx/tree/main/crates/onnx-official-tests)
   pass end to end on every CI run, with the status of the rest tracked in a checked-in expectations
   file.
+- **ONNX Backend Scoreboard.** burn-onnx is listed on the
+  [ONNX Backend Scoreboard](https://onnx.ai/backend-scoreboard/index_dev.html), which runs the
+  official backend tests nightly against burn-onnx `main` and compares the results with other ONNX
+  backends. The harness it uses lives in [`scoreboard/`](https://github.com/tracel-ai/burn-onnx/tree/main/scoreboard).
 - **Opset compliance.** Every supported operator is tested at every opset version it exists in, 461
   operator-version combinations in all.
 - **Operator tests.** Hundreds of integration tests built from PyTorch- or NumPy-generated models,
