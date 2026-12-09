@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import warnings
 
+import ml_dtypes
 import numpy as np
 from onnx.backend.base import Backend, BackendRep
 from onnx.backend.test.runner import BackendIsNotSupposedToImplementIt
@@ -72,19 +73,14 @@ INPUT_TENSOR_DTYPES = {
 
 # Rust DType string from TensorData.dtype debug output -> numpy dtype.
 #
-# Intentional omission: bf16. bf16 and fp16 are both 2 bytes wide but have
-# different bit layouts (8 exponent bits vs 5), so reading raw bf16 bytes
-# via `np.frombuffer(..., dtype=np.float16)` would be a silent
-# reinterpretation producing garbage values, not a lossy conversion. If a
-# model produces bf16 outputs, we want `_resolve_rust_dtype` to explicitly
-# raise `BackendIsNotSupposedToImplementIt` so the scoreboard skips the
-# model rather than submits wrong results upstream. Support bf16 properly
-# by either (a) teaching the Rust runner to cast bf16 outputs to f32
-# before writing, or (b) reading them as u16 and unpacking manually.
+# bf16 and f16 are both 2 bytes wide but have different bit layouts, so bf16
+# bytes are read with ml_dtypes' bfloat16 (an onnx dependency), never as
+# float16.
 RUST_DTYPE_TO_NUMPY = {
     "f32": np.float32,
     "f64": np.float64,
     "f16": np.float16,
+    "bf16": ml_dtypes.bfloat16,
     "flex32": np.float32,
     "i8": np.int8,
     "i16": np.int16,
@@ -124,6 +120,11 @@ def _parse_forward_signature(rs_source):
       params: list of (name, rust_type_str) excluding &self
       return_type: rust_type_str (may be a tuple like "(Tensor<2>, Tensor<1, Int>)")
     """
+    # Large models are partitioned into SubmoduleN structs, each with its own
+    # forward(); they come before the Model struct, so search from its impl.
+    model_impl = re.search(r"^impl Model \{", rs_source, re.MULTILINE)
+    if model_impl:
+        rs_source = rs_source[model_impl.start() :]
     # Match across potential line breaks in the signature
     pattern = re.compile(
         r"pub\s+fn\s+forward\s*\(\s*&self\s*,?\s*(.*?)\)\s*->\s*(.+?)\s*\{",
@@ -169,6 +170,8 @@ def _rust_type_category(ty):
         return "scalar_bool"
     if ty in _SCALAR_RUST_TO_NUMPY:
         return "scalar"
+    if _SHAPE_ARRAY.fullmatch(ty):
+        return "shape"
     return "unknown"
 
 
@@ -185,6 +188,8 @@ def _tensor_rank(ty):
 _SCALAR_RUST_TO_NUMPY = {
     "f32": np.float32,
     "f64": np.float64,
+    "half::f16": np.float16,
+    "half::bf16": ml_dtypes.bfloat16,
     "i8": np.int8,
     "i16": np.int16,
     "i32": np.int32,
@@ -194,6 +199,9 @@ _SCALAR_RUST_TO_NUMPY = {
     "u32": np.uint32,
     "u64": np.uint64,
 }
+
+# A Shape value (e.g. the output of an ONNX Shape node) is a native `[i64; N]`.
+_SHAPE_ARRAY = re.compile(r"\[i64;\s*(\d+)\]")
 
 _TENSOR_KIND_SUFFIX = {
     "float_tensor": "",
@@ -239,15 +247,24 @@ def _gen_write_output(idx, var_expr, rust_type):
         return (
             f"    write_tensor(output_dir, {idx}, {var_expr}.to_data(), &mut outs);\n"
         )
+    shape = "&[]"
+    dtype = rust_type.removeprefix("half::")
     if cat == "scalar_bool":
-        bytes_expr = f"[u8::from({var_expr})]"
+        bytes_expr = f"&[u8::from({var_expr})]"
     elif cat == "scalar":
-        bytes_expr = f"{var_expr}.to_le_bytes()"
+        bytes_expr = f"&{var_expr}.to_le_bytes()"
+    elif cat == "shape":
+        # Written as a rank-1 int64 tensor, which is what ONNX Shape returns.
+        shape = f"&[{_SHAPE_ARRAY.fullmatch(rust_type).group(1)}]"
+        dtype = "i64"
+        bytes_expr = (
+            f"&{var_expr}.iter().flat_map(|d| d.to_le_bytes()).collect::<Vec<u8>>()"
+        )
     else:
         raise BackendIsNotSupposedToImplementIt(f"Unsupported output type: {rust_type}")
     return (
-        f"    write_output(output_dir, {idx}, &{bytes_expr}, &[], "
-        f'"{rust_type}", &mut outs);\n'
+        f"    write_output(output_dir, {idx}, {bytes_expr}, {shape}, "
+        f'"{dtype}", &mut outs);\n'
     )
 
 
