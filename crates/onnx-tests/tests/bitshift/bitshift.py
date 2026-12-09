@@ -87,6 +87,33 @@ def build_model(
     return model
 
 
+def build_operand_reuse_model():
+    """
+    Both operands are the same value, and operands are named like the temporaries in the
+    generated code (`value`, `shift`, `out_of_range`).
+    """
+    vi = onnx.helper.make_tensor_value_info
+    i32 = onnx.TensorProto.INT32
+    node = onnx.helper.make_node
+    graph = onnx.helper.make_graph(
+        [
+            node("BitShift", ["a", "a"], ["self_left"], direction="LEFT"),
+            node("BitShift", ["b", "b"], ["self_right"], direction="RIGHT"),
+            node("BitShift", ["out_of_range", "shift"], ["named_left"], direction="LEFT"),
+            node("BitShift", ["shift", "value"], ["named_right"], direction="RIGHT"),
+        ],
+        "bitshift_operand_reuse",
+        [vi(n, i32, [3]) for n in ("a", "b", "value", "shift", "out_of_range")],
+        [vi(n, i32, [3]) for n in ("self_left", "self_right", "named_left", "named_right")],
+    )
+    model = onnx.helper.make_model(
+        graph, ir_version=8, opset_imports=[onnx.helper.make_operatorsetid("", 28)]
+    )
+    onnx.checker.check_model(model)
+    onnx.save(model, "bitshift_operand_reuse.onnx")
+    return model
+
+
 if __name__ == "__main__":
     # Define all model configurations
     configs = [
@@ -153,3 +180,15 @@ if __name__ == "__main__":
             None, {"input1": np.asarray(x), "input2": np.asarray(y)}
         )
         print(f"{name}: x={np.asarray(x).tolist()} y={np.asarray(y).tolist()} -> {z.tolist()}")
+
+    inputs = {
+        "a": [1, 3, 32],
+        "b": [-1, 1, 9],
+        "value": [1, 32, -1],
+        "shift": [2, -4, 33],
+        "out_of_range": [5, 6, 7],
+    }
+    outputs = ReferenceEvaluator(build_operand_reuse_model()).run(
+        None, {k: np.array(v, dtype=np.int32) for k, v in inputs.items()}
+    )
+    print("bitshift_operand_reuse:", [o.tolist() for o in outputs])

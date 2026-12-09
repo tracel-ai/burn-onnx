@@ -14,7 +14,8 @@ include_models!(
     bitshift_left_scalar_out_of_range,
     bitshift_right_scalar_out_of_range,
     bitshift_left_uint8_out_of_range,
-    bitshift_right_uint8_out_of_range
+    bitshift_right_uint8_out_of_range,
+    bitshift_operand_reuse
 );
 
 #[cfg(test)]
@@ -259,5 +260,36 @@ mod tests {
         assert_eq!(left.forward(5, 32), 0);
         assert_eq!(right.forward(-5, -1), -1);
         assert_eq!(right.forward(5, 33), 0);
+    }
+
+    // `x << x`, and operands named like the temporaries in the generated code.
+    #[test]
+    fn bitshift_operand_reuse() {
+        let device = Default::default();
+        let model = bitshift_operand_reuse::Model::new(&device);
+        let int = |data: [i32; 3]| {
+            Tensor::<1, Int>::from_data(TensorData::from(data), (&device, DType::I32))
+        };
+
+        let (self_left, self_right, named_left, named_right) = model.forward(
+            int([1, 3, 32]),
+            int([-1, 1, 9]),
+            int([1, 32, -1]),
+            int([2, -4, 33]),
+            int([5, 6, 7]),
+        );
+
+        self_left
+            .to_data()
+            .assert_eq(&TensorData::from([2i32, 24, 0]), true);
+        self_right
+            .to_data()
+            .assert_eq(&TensorData::from([-1i32, 0, 0]), true);
+        named_left
+            .to_data()
+            .assert_eq(&TensorData::from([20i32, 0, 0]), true);
+        named_right
+            .to_data()
+            .assert_eq(&TensorData::from([1i32, -1, 0]), true);
     }
 }

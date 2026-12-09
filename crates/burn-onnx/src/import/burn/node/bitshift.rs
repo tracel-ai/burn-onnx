@@ -76,10 +76,13 @@ impl NodeCodegen for onnx_ir::bitshift::BitShiftNode {
             }
             (lhs_ty, rhs_ty) if rhs_ty.is_on_device() => {
                 let input = if lhs_ty.is_on_device() {
-                    quote! { #lhs }
+                    quote! { value }
                 } else {
-                    quote! { shift.clone().full_like(#lhs) }
+                    quote! { shift.clone().full_like(value) }
                 };
+                // One tuple reads both operands in `scope.arg` order (so `x << x` clones
+                // before it moves) and before a temporary can shadow either of them.
+                let operands = quote! { let (value, shift) = (#lhs, #rhs); };
                 let out_of_range = if signed {
                     quote! {
                         shift.clone().lower_elem(0).bool_or(shift.clone().greater_equal_elem(#bits))
@@ -91,7 +94,7 @@ impl NodeCodegen for onnx_ir::bitshift::BitShiftNode {
                     // Shifting by bits - 1 leaves only the sign fill.
                     quote! {
                         {
-                            let shift = #rhs;
+                            #operands
                             let out_of_range = #out_of_range;
                             #input.#shift_tensor(shift.mask_fill(out_of_range, #max_shift))
                         }
@@ -99,7 +102,7 @@ impl NodeCodegen for onnx_ir::bitshift::BitShiftNode {
                 } else {
                     quote! {
                         {
-                            let shift = #rhs;
+                            #operands
                             let out_of_range = #out_of_range;
                             #input
                                 .#shift_tensor(shift.mask_fill(out_of_range.clone(), 0))
@@ -137,12 +140,13 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, lhs: Tensor<2, Int>, rhs: Tensor<2, Int>) -> Tensor<2, Int> {
             let output = {
-                let shift = rhs;
+                let (value, shift) = (lhs, rhs);
                 let out_of_range = shift
                     .clone()
                     .lower_elem(0)
                     .bool_or(shift.clone().greater_equal_elem(32));
-                lhs.bitwise_left_shift(shift.mask_fill(out_of_range.clone(), 0))
+                value
+                    .bitwise_left_shift(shift.mask_fill(out_of_range.clone(), 0))
                     .mask_fill(out_of_range, 0)
             };
             output
@@ -163,12 +167,12 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, lhs: Tensor<2, Int>, rhs: Tensor<2, Int>) -> Tensor<2, Int> {
             let output = {
-                let shift = rhs;
+                let (value, shift) = (lhs, rhs);
                 let out_of_range = shift
                     .clone()
                     .lower_elem(0)
                     .bool_or(shift.clone().greater_equal_elem(32));
-                lhs.bitwise_right_shift(shift.mask_fill(out_of_range, 31))
+                value.bitwise_right_shift(shift.mask_fill(out_of_range, 31))
             };
             output
         }
@@ -229,14 +233,14 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, lhs: i32, rhs: Tensor<2, Int>) -> Tensor<2, Int> {
             let output = {
-                let shift = rhs;
+                let (value, shift) = (lhs, rhs);
                 let out_of_range = shift
                     .clone()
                     .lower_elem(0)
                     .bool_or(shift.clone().greater_equal_elem(32));
                 shift
                     .clone()
-                    .full_like(lhs)
+                    .full_like(value)
                     .bitwise_left_shift(shift.mask_fill(out_of_range.clone(), 0))
                     .mask_fill(out_of_range, 0)
             };
@@ -258,14 +262,14 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, lhs: i32, rhs: Tensor<2, Int>) -> Tensor<2, Int> {
             let output = {
-                let shift = rhs;
+                let (value, shift) = (lhs, rhs);
                 let out_of_range = shift
                     .clone()
                     .lower_elem(0)
                     .bool_or(shift.clone().greater_equal_elem(32));
                 shift
                     .clone()
-                    .full_like(lhs)
+                    .full_like(value)
                     .bitwise_right_shift(shift.mask_fill(out_of_range, 31))
             };
             output
@@ -324,9 +328,34 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, lhs: Tensor<1, Int>, rhs: Tensor<1, Int>) -> Tensor<1, Int> {
             let output = {
-                let shift = rhs;
+                let (value, shift) = (lhs, rhs);
                 let out_of_range = shift.clone().greater_equal_elem(8);
-                lhs.bitwise_right_shift(shift.mask_fill(out_of_range.clone(), 0))
+                value
+                    .bitwise_right_shift(shift.mask_fill(out_of_range.clone(), 0))
+                    .mask_fill(out_of_range, 0)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_bitshift_operands_named_like_temporaries() {
+        let config = BitShiftConfig::new(Direction::Right);
+        let node = BitShiftNodeBuilder::new("bitshift12")
+            .input_tensor("shift", 1, DType::U8)
+            .input_tensor("value", 1, DType::U8)
+            .output_tensor("output", 1, DType::U8)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, shift: Tensor<1, Int>, value: Tensor<1, Int>) -> Tensor<1, Int> {
+            let output = {
+                let (value, shift) = (shift, value);
+                let out_of_range = shift.clone().greater_equal_elem(8);
+                value
+                    .bitwise_right_shift(shift.mask_fill(out_of_range.clone(), 0))
                     .mask_fill(out_of_range, 0)
             };
             output

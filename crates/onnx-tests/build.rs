@@ -151,6 +151,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/bitshift/bitshift_right_scalar_out_of_range.onnx")
         .input("tests/bitshift/bitshift_left_uint8_out_of_range.onnx")
         .input("tests/bitshift/bitshift_right_uint8_out_of_range.onnx")
+        .input("tests/bitshift/bitshift_operand_reuse.onnx")
         .input("tests/bitwise_and/bitwise_and.onnx")
         .input("tests/bitwise_and/bitwise_and_scalar.onnx")
         .input("tests/bitwise_and/scalar_bitwise_and.onnx")
