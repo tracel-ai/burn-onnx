@@ -67,6 +67,7 @@ MIN_OPSET = {
     "PRelu": 1,
     "ThresholdedRelu": 10,
     "Swish": 24,
+    "SwiGLU": 28,
     # Comparison
     "Equal": 1,
     "Greater": 1,

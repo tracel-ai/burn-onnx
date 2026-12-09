@@ -176,6 +176,7 @@ pub mod sub;
 pub mod subgraph;
 pub mod sum;
 pub mod svmregressor;
+pub mod swiglu;
 pub mod swish;
 pub mod tan;
 pub mod tanh;

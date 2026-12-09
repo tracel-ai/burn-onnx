@@ -179,6 +179,7 @@ pub(crate) mod stft;
 pub(crate) mod sub;
 pub(crate) mod sum;
 pub(crate) mod svmregressor;
+pub(crate) mod swiglu;
 pub(crate) mod swish;
 pub(crate) mod tan;
 pub(crate) mod tanh;

@@ -32,4 +32,5 @@ mod opset_compliance {
     mod opset_23;
     mod opset_24;
     mod opset_26;
+    mod opset_28;
 }

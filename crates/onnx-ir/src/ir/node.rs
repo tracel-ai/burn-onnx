@@ -478,6 +478,7 @@ define_node_enum! {
     StringSplit => unsupported::StringSplitNode,
     SVMRegressor => svmregressor::SVMRegressorNode,
     Swish => swish::SwishNode,
+    SwiGLU => swiglu::SwiGluNode,
     TensorScatter => unsupported::TensorScatterNode,
     TfIdfVectorizer => unsupported::TfIdfVectorizerNode,
 }
