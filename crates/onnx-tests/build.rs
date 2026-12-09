@@ -218,6 +218,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/constant_of_shape/constant_of_shape_shape_optimization.onnx")
         .input("tests/constant_of_shape/constant_of_shape_tensor.onnx")
         .input("tests/constant_of_shape/constant_of_shape_with_constant_input.onnx")
+        .input("tests/constant_of_shape/constant_of_shape_zero_dim.onnx")
         .input("tests/conv/conv1d_asymmetric_padding.onnx")
         .input("tests/conv/conv1d_same_upper_dynamic.onnx")
         .input("tests/conv/conv2d_asymmetric_padding.onnx")
