@@ -217,6 +217,7 @@ SUPPORTED_OPS = {
     "TopK": "topk",
     "IsInf": "isinf",
     "IsNaN": "isnan",
+    "ReverseSequence": "reverse_sequence",
     "Trilu": "trilu",
     "CumProd": "cumprod",
     "CumSum": "cumsum",
@@ -886,6 +887,14 @@ def make_isnan(op_name: str, opset: int):
     return [node], [inp], [out], []
 
 
+def make_reverse_sequence(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [4, 3, 2])
+    lens = helper.make_tensor_value_info(_p(op_name, "sequence_lens"), TensorProto.INT64, [4])
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, [4, 3, 2])
+    node = helper.make_node(op_name, [_p(op_name, "input"), _p(op_name, "sequence_lens")], [_p(op_name, "output")], name=_p(op_name, "node"), batch_axis=0, time_axis=1)
+    return [node], [inp, lens], [out], []
+
+
 def make_trilu(op_name: str, opset: int):
     inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [3, 4])
     out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, [3, 4])
@@ -1538,6 +1547,7 @@ GENERATORS = {
     "topk": make_topk,
     "isinf": make_isinf,
     "isnan": make_isnan,
+    "reverse_sequence": make_reverse_sequence,
     "trilu": make_trilu,
     "cumprod": make_cumsum,
     "cumsum": make_cumsum,

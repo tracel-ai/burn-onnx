@@ -404,6 +404,24 @@ fn resize(graph: &OnnxGraph) {
 }
 
 #[rstest]
+fn reverse_sequence(graph: &OnnxGraph) {
+    let node = find_node(graph, "reversesequence");
+    insta::assert_snapshot!(format!("{node}"), @r#"
+    ReverseSequence "reversesequence1"
+      Inputs:
+        reversesequence_input: F32[4, 3, 2]
+        reversesequence_sequence_lens: I64[4]
+      Outputs:
+        reversesequence1_out1: F32[4, 3, 2]
+      Config:
+        ReverseSequenceConfig {
+            batch_axis: 0,
+            time_axis: 1,
+        }
+    "#);
+}
+
+#[rstest]
 fn slice(graph: &OnnxGraph) {
     let node = find_node(graph, "slice");
     insta::assert_snapshot!(format!("{node}"), @r#"

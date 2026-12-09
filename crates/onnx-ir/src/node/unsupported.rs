@@ -62,7 +62,6 @@ define_placeholder_node! {
     QuantizeLinearNode,
     RMSNormalizationNode,
     RegexFullMatchNode,
-    ReverseSequenceNode,
     RoiAlignNode,
     RotaryEmbeddingNode,
     SequenceAtNode,

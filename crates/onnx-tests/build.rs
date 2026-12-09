@@ -643,6 +643,8 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/resize/resize_options.onnx")
         .input("tests/resize/resize_with_sizes.onnx")
         .input("tests/resize/resize_with_sizes_tensor.onnx")
+        .input("tests/reverse_sequence/reverse_sequence_batch_major.onnx")
+        .input("tests/reverse_sequence/reverse_sequence_time_major.onnx")
         .input("tests/rnn/rnn.onnx")
         .input("tests/rnn/rnn_bidirectional.onnx")
         .input("tests/rnn/rnn_reverse.onnx")

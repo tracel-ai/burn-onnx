@@ -457,7 +457,7 @@ define_node_enum! {
     RMSNormalization => unsupported::RMSNormalizationNode,
     Rnn => rnn::RnnNode,
     RegexFullMatch => unsupported::RegexFullMatchNode,
-    ReverseSequence => unsupported::ReverseSequenceNode,
+    ReverseSequence => reverse_sequence::ReverseSequenceNode,
     RoiAlign => unsupported::RoiAlignNode,
     RotaryEmbedding => unsupported::RotaryEmbeddingNode,
     Scaler => scaler::ScalerNode,

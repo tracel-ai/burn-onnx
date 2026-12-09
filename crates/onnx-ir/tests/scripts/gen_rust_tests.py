@@ -180,6 +180,7 @@ MIN_OPSET = {
     "TopK": 1,
     "IsInf": 10,
     "IsNaN": 9,
+    "ReverseSequence": 10,
     "Trilu": 14,
     "CumProd": 26,
     "CumSum": 11,
