@@ -139,6 +139,10 @@ impl NodeProcessor for CenterCropPadProcessor {
         Ok(())
     }
 
+    fn native_shape_inputs(&self) -> &'static [usize] {
+        &[1]
+    }
+
     fn extract_config(&self, node: &RawNode, _opset: usize) -> Result<Self::Config, ProcessError> {
         let axes = node
             .attrs

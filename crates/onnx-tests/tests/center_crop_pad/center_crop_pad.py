@@ -39,6 +39,20 @@ def build_runtime_model():
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
 
 
+def build_shared_shape_model():
+    """The target shape is also read by Abs, which needs a tensor."""
+    x = helper.make_tensor_value_info("input", TensorProto.FLOAT, [4, 5])
+    shape = helper.make_tensor_value_info("shape", TensorProto.INT64, [2])
+    y = helper.make_tensor_value_info("output", TensorProto.FLOAT, [None, None])
+    z = helper.make_tensor_value_info("abs", TensorProto.INT64, [2])
+    nodes = [
+        helper.make_node("Abs", ["shape"], ["abs"], name="abs_node"),
+        helper.make_node("CenterCropPad", ["input", "shape"], ["output"], name="ccp"),
+    ]
+    graph = helper.make_graph(nodes, "center_crop_pad_shared_shape", [x, shape], [y, z])
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
+
+
 def main():
     static = build_static_model()
     onnx.checker.check_model(static)
@@ -53,6 +67,14 @@ def main():
     shape = np.array([5, 3], dtype=np.int64)
     out = ReferenceEvaluator(runtime).run(None, {"input": x, "shape": shape})[0]
     print("runtime output:", out.tolist())
+
+    shared = build_shared_shape_model()
+    onnx.checker.check_model(shared)
+    onnx.save(shared, "center_crop_pad_shared_shape.onnx")
+    x = np.arange(20, dtype=np.float32).reshape(4, 5)
+    shape = np.array([2, 8], dtype=np.int64)
+    out = ReferenceEvaluator(shared).run(None, {"input": x, "shape": shape})
+    print("shared shape output:", [o.tolist() for o in out])
 
 
 if __name__ == "__main__":
