@@ -18,8 +18,9 @@ impl NodeCodegen for onnx_ir::node::min::MinNode {
             }
             [lhs, rhs] => (lhs, rhs),
             inputs => {
+                let node = format!("Min node '{}'", self.name);
                 let function =
-                    broadcast_helpers::fold_on_device(inputs, scope, quote! { min_pair }, "Min");
+                    broadcast_helpers::fold_on_device(inputs, scope, quote! { min_pair }, &node);
                 return quote! { let #output = #function; };
             }
         };
@@ -128,5 +129,26 @@ mod tests {
             output
         }
         ");
+    }
+
+    #[test]
+    fn test_three_inputs_host_operand_emits_compile_error() {
+        let node = MinNodeBuilder::new("min1")
+            .input_tensor("a", 1, DType::I64)
+            .input_scalar("b", DType::I64)
+            .input_tensor("c", 1, DType::I64)
+            .output_tensor("output", 1, DType::I64)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r#"
+        pub fn forward(&self, a: Tensor<1, Int>, b: i64, c: Tensor<1, Int>) -> Tensor<1, Int> {
+            let output = {
+                compile_error!(
+                    "Min node 'min1': only tensor inputs are supported with 3 inputs, got ScalarNative(I64) for 'b'"
+                );
+                unreachable!()
+            };
+            output
+        }
+        "#);
     }
 }

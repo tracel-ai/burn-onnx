@@ -18,8 +18,9 @@ impl NodeCodegen for onnx_ir::node::max::MaxNode {
             }
             [lhs, rhs] => (lhs, rhs),
             inputs => {
+                let node = format!("Max node '{}'", self.name);
                 let function =
-                    broadcast_helpers::fold_on_device(inputs, scope, quote! { max_pair }, "Max");
+                    broadcast_helpers::fold_on_device(inputs, scope, quote! { max_pair }, &node);
                 return quote! { let #output = #function; };
             }
         };
@@ -564,5 +565,31 @@ mod tests {
             output
         }
         ");
+    }
+
+    #[test]
+    fn test_three_inputs_host_operand_emits_compile_error() {
+        let node = MaxNodeBuilder::new("max1")
+            .input_tensor("a", 1, DType::I64)
+            .input_shape("b", 2)
+            .input_tensor("c", 1, DType::I64)
+            .output_tensor("output", 1, DType::I64)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r#"
+        pub fn forward(
+            &self,
+            a: Tensor<1, Int>,
+            b: [i64; 2],
+            c: Tensor<1, Int>,
+        ) -> Tensor<1, Int> {
+            let output = {
+                compile_error!(
+                    "Max node 'max1': only tensor inputs are supported with 3 inputs, got Shape(2) for 'b'"
+                );
+                unreachable!()
+            };
+            output
+        }
+        "#);
     }
 }

@@ -38,19 +38,23 @@ pub(crate) fn leading_broadcast(
 /// Folds three or more on-device operands of a variadic op (Max, Min) with the pairwise
 /// tensor method `method`, unsqueezing each operand to the widest rank first:
 /// `a.max_pair(b).max_pair(c)`.
+///
+/// A host operand (`Shape` or `ScalarNative`) is not supported; it yields a `compile_error!`
+/// naming `node` (e.g. `Max node 'max1'`) instead of crashing model generation.
 pub(crate) fn fold_on_device(
     inputs: &[onnx_ir::ir::Argument],
     scope: &mut crate::burn::scope::ScopeAtPosition<'_>,
     method: TokenStream,
-    op: &str,
+    node: &str,
 ) -> TokenStream {
     if let Some(arg) = inputs.iter().find(|arg| !arg.ty.is_on_device()) {
-        panic!(
-            "{op} with {} inputs supports only tensor inputs, got {:?} for '{}'",
+        let msg = format!(
+            "{node}: only tensor inputs are supported with {} inputs, got {:?} for '{}'",
             inputs.len(),
             arg.ty,
             arg.name
         );
+        return quote! { { compile_error!(#msg); unreachable!() } };
     }
     let rank = inputs.iter().map(|arg| arg.ty.rank()).max().unwrap_or(0);
     let mut operands = inputs.iter().map(|arg| {
