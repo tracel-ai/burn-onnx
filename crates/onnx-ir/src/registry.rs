@@ -228,7 +228,7 @@ impl ProcessorRegistry {
             Box::new(crate::node::swish::SwishProcessor),
         );
         registry.register(
-            NodeType::SwiGLU,
+            NodeType::SwiGlu,
             Box::new(crate::node::swiglu::SwiGluProcessor),
         );
 

@@ -65,6 +65,13 @@ impl NodeProcessor for SwiGluProcessor {
             }
         };
 
+        if a.dtype != b.dtype {
+            return Err(ProcessError::TypeMismatch {
+                expected: format!("B with the dtype of A ({:?})", a.dtype),
+                actual: format!("B with dtype {:?}", b.dtype),
+            });
+        }
+
         // No broadcasting: ranks and known dimensions must agree.
         let shapes_conflict = a.rank != b.rank
             || a.static_shape
@@ -100,7 +107,7 @@ impl NodeProcessor for SwiGluProcessor {
     fn build_node(&self, builder: RawNode, opset: usize) -> Result<Node, ProcessError> {
         let config = self.extract_config(&builder, opset)?;
 
-        Ok(Node::SwiGLU(SwiGluNode {
+        Ok(Node::SwiGlu(SwiGluNode {
             name: builder.name,
             inputs: builder.inputs,
             outputs: builder.outputs,
@@ -116,7 +123,7 @@ mod tests {
     use crate::node::test_utils::TestNodeBuilder;
 
     fn create_test_node(b_shape: Vec<usize>) -> RawNode {
-        TestNodeBuilder::new(NodeType::SwiGLU, "test_swiglu")
+        TestNodeBuilder::new(NodeType::SwiGlu, "test_swiglu")
             .input_tensor_f32("A", 2, Some(vec![2, 4]))
             .input_tensor_f32("B", b_shape.len(), Some(b_shape))
             .output_tensor_f32("Y", 2, None)
@@ -142,6 +149,17 @@ mod tests {
             .infer_types(&mut node, 28, &OutputPreferences::new())
             .unwrap();
         assert_eq!(node.inputs[0].ty, node.outputs[0].ty);
+    }
+
+    #[test]
+    fn test_swiglu_rejects_mixed_dtypes() {
+        let mut node = TestNodeBuilder::new(NodeType::SwiGlu, "test_swiglu")
+            .input_tensor_f32("A", 2, Some(vec![2, 4]))
+            .input_tensor_f16("B", 2, Some(vec![2, 4]))
+            .output_tensor_f32("Y", 2, None)
+            .build();
+        let result = SwiGluProcessor.infer_types(&mut node, 28, &OutputPreferences::new());
+        assert!(matches!(result, Err(ProcessError::TypeMismatch { .. })));
     }
 
     #[test]
