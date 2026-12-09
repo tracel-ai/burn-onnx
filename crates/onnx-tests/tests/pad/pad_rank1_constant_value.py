@@ -9,7 +9,8 @@
 
 # used to generate model: onnx-tests/tests/pad/pad_rank1_constant_value.onnx
 # Tests Pad with constant_value given as a one-element 1-D tensor (shape [1]), which ONNX
-# allows in place of a scalar. Covers a runtime graph input and a static initializer.
+# allows in place of a scalar. Covers a runtime graph input, a static initializer, and a
+# runtime boolean value.
 
 from pathlib import Path
 import numpy as np
@@ -30,10 +31,13 @@ def main() -> None:
     inputs = [
         make_tensor_value_info("input_tensor", TensorProto.FLOAT, [2, 2]),
         make_tensor_value_info("constant_value", TensorProto.FLOAT, [1]),
+        make_tensor_value_info("mask", TensorProto.BOOL, [2, 2]),
+        make_tensor_value_info("mask_value", TensorProto.BOOL, [1]),
     ]
     outputs = [
         make_tensor_value_info("output_runtime", TensorProto.FLOAT, [4, 4]),
         make_tensor_value_info("output_static", TensorProto.FLOAT, [2, 4]),
+        make_tensor_value_info("output_mask", TensorProto.BOOL, [2, 4]),
     ]
 
     pads = numpy_helper.from_array(np.array([1, 1, 1, 1], dtype=np.int64), name="pads")
@@ -57,6 +61,12 @@ def main() -> None:
             outputs=["output_static"],
             mode="constant",
         ),
+        make_node(
+            "Pad",
+            inputs=["mask", "pads_cols", "mask_value"],
+            outputs=["output_mask"],
+            mode="constant",
+        ),
     ]
 
     graph = make_graph(
@@ -73,11 +83,18 @@ def main() -> None:
     sess = ReferenceEvaluator(onnx_model)
     input_tensor = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
     constant_value = np.array([5.0], dtype=np.float32)
-    output_runtime, output_static = sess.run(
-        None, {"input_tensor": input_tensor, "constant_value": constant_value}
+    output_runtime, output_static, output_mask = sess.run(
+        None,
+        {
+            "input_tensor": input_tensor,
+            "constant_value": constant_value,
+            "mask": np.array([[True, False], [False, True]]),
+            "mask_value": np.array([True]),
+        },
     )
     print(f"output_runtime: {output_runtime.tolist()}")
     print(f"output_static: {output_static.tolist()}")
+    print(f"output_mask: {output_mask.tolist()}")
 
     onnx.save(onnx_model, Path(__file__).with_name("pad_rank1_constant_value.onnx"))
     print("Generated pad_rank1_constant_value.onnx")
