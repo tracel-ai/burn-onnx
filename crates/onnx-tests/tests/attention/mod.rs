@@ -25,7 +25,13 @@ include_models!(
     attention_gqa_causal,
     attention_kv_cache_causal,
     attention_padding_mask_causal,
-    attention_softcap_bias
+    attention_softcap_bias,
+    attention_rank1_mask,
+    attention_softmax_precision,
+    attention_local_window_past,
+    attention_bidirectional_window,
+    attention_window_qk_output,
+    attention_window_lengths
 );
 
 #[cfg(test)]
@@ -697,6 +703,224 @@ mod tests {
                 [0.699_025f32, -0.445_199, -0.035_199, 0.374_801],
                 [-0.461_619, -0.412_644, -0.002_644, 0.407_356],
             ]]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_rank1_mask() {
+        // A rank-1 mask broadcasts over batch, heads and queries.
+        let device = Default::default();
+        let model = attention_rank1_mask::Model::new(&device);
+        let mask =
+            Tensor::<1, Bool>::from_data(TensorData::from([true, true, false, true]), &device);
+
+        let y = model.forward(
+            seq([1, 2, 3, 4], 0.37),
+            seq([1, 2, 4, 4], 0.23),
+            seq([1, 2, 4, 4], 0.41),
+            mask,
+        );
+
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [
+                    [0.030_692f32, -0.447_541, -0.037_541, 0.372_459],
+                    [0.213_355, -0.465_152, -0.055_152, 0.354_848],
+                    [0.375_411, -0.483_038, -0.073_038, 0.336_962],
+                ],
+                [
+                    [0.553_65, 0.112_287, -0.326_35, 0.083_65],
+                    [0.581_356, -0.247_258, -0.298_644, 0.111_357],
+                    [0.582_057, -0.229_302, -0.297_942, 0.112_058],
+                ],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_softmax_precision() {
+        // softmax_precision=DOUBLE with the post-softmax scores exposed and no KV
+        // cache. The first query hides every key, so its rows are zeros.
+        let device = Default::default();
+        let model = attention_softmax_precision::Model::new(&device);
+        let mask = Tensor::<2, Bool>::from_data(
+            TensorData::from([[false, false, false], [true, false, true]]),
+            &device,
+        );
+
+        let (y, qk) = model.forward(
+            seq([1, 2, 2, 4], 1.37),
+            seq([1, 2, 3, 4], 1.23),
+            seq([1, 2, 3, 4], 0.41),
+            mask,
+        );
+
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [[0.0f32; 4], [-0.035_153, -0.448_09, -0.038_09, 0.371_91]],
+                [[0.0; 4], [0.664_801, -0.625_199, -0.215_199, 0.194_802]],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+        qk.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [[0.0f32; 3], [0.515_92, 0.0, 0.484_08]],
+                [[0.0; 3], [0.540_014, 0.0, 0.459_986]],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_local_window_past() {
+        // A causal window of two preceding keys, offset by four cached keys.
+        let device = Default::default();
+        let model = attention_local_window_past::Model::new(&device);
+
+        let (y, present_k, _) = model.forward(
+            seq([1, 2, 3, 4], 0.37),
+            seq([1, 2, 2, 4], 0.23),
+            seq([1, 2, 2, 4], 0.41),
+            seq([1, 2, 4, 4], 0.29),
+            seq([1, 2, 4, 4], 0.53),
+        );
+
+        assert_eq!(present_k.dims(), [1, 2, 6, 4]);
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [
+                    [-0.118_701f32, -0.240_91, -0.221_749, 0.264_118],
+                    [0.146_717, -0.516_03, -0.065_989, 0.384_052],
+                    [0.143_529, -0.424_519, -0.014_519, 0.395_481],
+                ],
+                [
+                    [0.425_99, -0.373_598, -0.273_945, 0.226_087],
+                    [0.655_424, -0.601_002, -0.157_427, 0.286_147],
+                    [0.742_054, -0.547_947, -0.137_947, 0.272_053],
+                ],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_bidirectional_window() {
+        // One key to the left and two to the right, combined with a float mask.
+        let device = Default::default();
+        let model = attention_bidirectional_window::Model::new(&device);
+
+        let y = model.forward(
+            seq([1, 1, 5, 4], 0.37),
+            seq([1, 1, 5, 4], 0.23),
+            seq([1, 1, 5, 4], 0.41),
+            seq([5, 5], 0.61),
+        );
+
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[[
+                [0.497_04f32, -0.474_321, -0.064_321, 0.345_679],
+                [0.220_316, -0.482_147, -0.072_147, 0.337_853],
+                [0.778_31, -0.511_69, -0.101_69, 0.308_31],
+                [0.698_688, -0.591_312, -0.181_312, 0.228_688],
+                [0.691_626, -0.598_374, -0.188_374, 0.221_626],
+            ]]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_window_qk_output() {
+        // A causal window of one preceding key on the path that exposes the
+        // post-softmax scores.
+        let device = Default::default();
+        let model = attention_window_qk_output::Model::new(&device);
+
+        let (y, qk) = model.forward(
+            seq([1, 2, 4, 4], 0.37),
+            seq([1, 2, 4, 4], 0.23),
+            seq([1, 2, 4, 4], 0.41),
+        );
+
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [
+                    [-0.8f32, -0.39, 0.02, 0.43],
+                    [-0.010_162, -0.418_897, -0.008_897, 0.401_103],
+                    [0.813_84, -0.476_16, -0.066_16, 0.343_84],
+                    [0.747_065, -0.542_935, -0.132_935, 0.277_065],
+                ],
+                [
+                    [0.66, -0.63, -0.22, 0.19],
+                    [0.622_053, -0.667_947, -0.257_947, 0.152_054],
+                    [0.564_427, -0.725_573, -0.315_574, 0.094_427],
+                    [0.519_297, -0.184_129, -0.360_703, 0.049_297],
+                ],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+        qk.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[
+                [
+                    [1.0f32, 0.0, 0.0, 0.0],
+                    [0.518_392, 0.481_608, 0.0, 0.0],
+                    [0.0, 0.563_997, 0.436_003, 0.0],
+                    [0.0, 0.0, 0.451_082, 0.548_918],
+                ],
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.367_56, 0.632_44, 0.0, 0.0],
+                    [0.0, 0.407_116, 0.592_884, 0.0],
+                    [0.0, 0.0, 0.654_957, 0.345_043],
+                ],
+            ]]),
+            Tolerance::absolute(1e-4),
+        );
+    }
+
+    #[test]
+    fn attention_window_lengths() {
+        // A causal window of one preceding key over an external cache: the window
+        // is offset by nonpad_kv_seqlen - q_len, which differs per batch.
+        let device = Default::default();
+        let model = attention_window_lengths::Model::new(&device);
+        let lengths = Tensor::<1, Int>::from_data(
+            TensorData::from([3i64, 5]),
+            (&device, burn::tensor::DType::I64),
+        );
+
+        let y = model.forward(
+            seq([2, 2, 2, 4], 0.37),
+            seq([2, 2, 5, 4], 0.23),
+            seq([2, 2, 5, 4], 0.41),
+            seq([1, 5], 0.61),
+            lengths,
+        );
+
+        y.to_data().assert_approx_eq::<f32>(
+            &TensorData::from([
+                [
+                    [
+                        [0.085_134f32, -0.422_383, -0.012_383, 0.397_617],
+                        [0.800_278, -0.489_722, -0.079_723, 0.330_277],
+                    ],
+                    [
+                        [0.566_386, -0.723_614, -0.313_614, 0.096_386],
+                        [0.491_695, 0.570_318, -0.388_305, 0.021_695],
+                    ],
+                ],
+                [
+                    [
+                        [0.167_39, 0.577_39, -0.712_61, -0.302_61],
+                        [0.082_917, 0.492_917, 0.253_571, -0.387_083],
+                    ],
+                    [
+                        [-0.129_269, 0.280_731, 0.690_731, -0.599_267],
+                        [-0.2264, 0.1836, 0.5936, -0.6964],
+                    ],
+                ],
+            ]),
             Tolerance::absolute(1e-4),
         );
     }

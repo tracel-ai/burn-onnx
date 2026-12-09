@@ -7,14 +7,18 @@
 //! ## Opset Versions
 //!
 //! - **Opset 23**: Initial version with multi-head attention support (MHA, GQA, MQA variants)
+//! - **Opset 24**: Adds the `nonpad_kv_seqlen` input
+//! - **Opset 25**: Adds the `left_window_size` and `right_window_size` sliding window attributes
 
 use derive_new::new;
 use onnx_ir_derive::NodeBuilder;
 
-use crate::ir::{ArgType, Argument, Node, RawNode, TensorType};
+use crate::ir::{ArgType, Argument, AttributeValue, DType, Node, RawNode, TensorType};
 use crate::processor::{NodeProcessor, OutputPreferences, ProcessError};
+use crate::proto_conversion::element_type_from_proto;
 
 #[derive(Debug, Clone, new)]
+#[allow(clippy::too_many_arguments)]
 pub struct AttentionConfig {
     pub is_causal: bool,
     pub kv_num_heads: Option<usize>,
@@ -22,7 +26,12 @@ pub struct AttentionConfig {
     pub qk_matmul_output_mode: AttentionQkMatmulOutputMode,
     pub scale: Option<f64>,
     pub softcap: f64,
-    pub softmax_precision: Option<usize>,
+    /// Float type the softmax is computed in; `None` uses the type of Q and K.
+    pub softmax_precision: Option<DType>,
+    /// Keys more than this many positions before a query are hidden; -1 is unbounded.
+    pub left_window_size: i64,
+    /// Keys more than this many positions after a query are hidden; -1 is unbounded.
+    pub right_window_size: i64,
 }
 
 /// Node representation for Attention operation
@@ -63,7 +72,7 @@ fn extract_tensor<'a>(
 }
 
 /// Read a head-count attribute, which must be positive.
-fn head_count(name: &str, value: &crate::ir::AttributeValue) -> Result<usize, ProcessError> {
+fn head_count(name: &str, value: &AttributeValue) -> Result<usize, ProcessError> {
     let count = value.clone().into_i64()?;
     if count <= 0 {
         return Err(ProcessError::InvalidAttribute {
@@ -72,6 +81,32 @@ fn head_count(name: &str, value: &crate::ir::AttributeValue) -> Result<usize, Pr
         });
     }
     Ok(count as usize)
+}
+
+/// Read a sliding window bound, which is -1 (unbounded) or nonnegative.
+fn window_size(name: &str, value: &AttributeValue) -> Result<i64, ProcessError> {
+    let size = value.clone().into_i64()?;
+    if size < -1 {
+        return Err(ProcessError::InvalidAttribute {
+            name: name.to_string(),
+            reason: format!("must be -1 or nonnegative, got {size}"),
+        });
+    }
+    Ok(size)
+}
+
+/// Read `softmax_precision`, an ONNX `TensorProto` float type.
+fn softmax_precision(value: &AttributeValue) -> Result<DType, ProcessError> {
+    let code = value.clone().into_i64()?;
+    let invalid = || ProcessError::InvalidAttribute {
+        name: "softmax_precision".to_string(),
+        reason: format!("must be float, float16, bfloat16 or double, got type {code}"),
+    };
+    let dtype = element_type_from_proto(code as i32).map_err(|_| invalid())?;
+    match dtype {
+        DType::F32 | DType::F16 | DType::BF16 | DType::F64 => Ok(dtype),
+        _ => Err(invalid()),
+    }
 }
 
 pub(crate) struct AttentionProcessor;
@@ -150,7 +185,7 @@ impl NodeProcessor for AttentionProcessor {
             }
             let count = match &lengths.ty {
                 ArgType::Shape(count) => Some(*count),
-                ArgType::Tensor(t) if t.rank == 1 && t.dtype == crate::ir::DType::I64 => {
+                ArgType::Tensor(t) if t.rank == 1 && t.dtype == DType::I64 => {
                     t.static_shape.as_ref().and_then(|s| s[0])
                 }
                 _ => {
@@ -170,7 +205,6 @@ impl NodeProcessor for AttentionProcessor {
         }
 
         // TODO: Validate softcap attribute range - spec doesn't specify valid range but negative values likely invalid
-        // TODO: Validate softmax_precision attribute values - spec mentions precision mode but doesn't specify valid values
         // TODO: Add test for negative scale values - spec doesn't specify if scale can be negative
         // TODO: Add test for very large qk_matmul_output dimensions - potential memory issues not validated
 
@@ -260,7 +294,9 @@ impl NodeProcessor for AttentionProcessor {
         let mut qk_matmul_output_mode = AttentionQkMatmulOutputMode::Matmul;
         let mut scale = None;
         let mut softcap = 0.0;
-        let mut softmax_precision = None;
+        let mut softmax_precision_dtype = None;
+        let mut left_window_size = -1;
+        let mut right_window_size = -1;
 
         // Extract and validate attributes
         for (key, value) in node.attrs.iter() {
@@ -291,7 +327,9 @@ impl NodeProcessor for AttentionProcessor {
                 }
                 "scale" => scale = Some(value.clone().into_f32()? as f64),
                 "softcap" => softcap = value.clone().into_f32()? as f64,
-                "softmax_precision" => softmax_precision = Some(value.clone().into_i64()? as usize),
+                "softmax_precision" => softmax_precision_dtype = Some(softmax_precision(value)?),
+                "left_window_size" => left_window_size = window_size(key, value)?,
+                "right_window_size" => right_window_size = window_size(key, value)?,
                 _ => {}
             }
         }
@@ -303,7 +341,9 @@ impl NodeProcessor for AttentionProcessor {
             qk_matmul_output_mode,
             scale,
             softcap,
-            softmax_precision,
+            softmax_precision_dtype,
+            left_window_size,
+            right_window_size,
         );
         Ok(config)
     }
@@ -678,6 +718,49 @@ mod tests {
         assert!(matches!(
             infer(heads_node(3, [8, -2], None)),
             Err(ProcessError::InvalidAttribute { ref name, .. }) if name == "kv_num_heads"
+        ));
+    }
+
+    fn extract(node: &RawNode) -> Result<AttentionConfig, ProcessError> {
+        AttentionProcessor.extract_config(node, 25)
+    }
+
+    #[test]
+    fn test_softmax_precision() {
+        let node = create_simple_test_node(None, None, None, None, None, None, Some(11));
+        assert_eq!(extract(&node).unwrap().softmax_precision, Some(DType::F64));
+        // INT64 is not a float type.
+        let node = create_simple_test_node(None, None, None, None, None, None, Some(7));
+        assert!(matches!(
+            extract(&node),
+            Err(ProcessError::InvalidAttribute { ref name, .. }) if name == "softmax_precision"
+        ));
+    }
+
+    #[test]
+    fn test_window_sizes() {
+        let window = |left: i64, right: i64| {
+            let node = TestNodeBuilder::new(NodeType::Attention, "test_attention")
+                .input_tensor_f32("q", 4, None)
+                .input_tensor_f32("k", 4, None)
+                .input_tensor_f32("v", 4, None)
+                .output_tensor_f32("y", 4, None)
+                .attr_int("left_window_size", left)
+                .attr_int("right_window_size", right)
+                .build();
+            extract(&node)
+        };
+        let config = window(2, -1).unwrap();
+        assert_eq!((config.left_window_size, config.right_window_size), (2, -1));
+        let node = create_simple_test_node(None, None, None, None, None, None, None);
+        let config = extract(&node).unwrap();
+        assert_eq!(
+            (config.left_window_size, config.right_window_size),
+            (-1, -1)
+        );
+        assert!(matches!(
+            window(1, -2),
+            Err(ProcessError::InvalidAttribute { ref name, .. }) if name == "right_window_size"
         ));
     }
 }

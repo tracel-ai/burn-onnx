@@ -31,6 +31,8 @@ fn attention(graph: &OnnxGraph) {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         }
     "#);
 }
