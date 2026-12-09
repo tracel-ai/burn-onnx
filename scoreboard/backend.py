@@ -237,6 +237,17 @@ def _gen_read_input(idx, name, rust_type):
             f"        read_bytes(&manifest.inputs[{idx}]).try_into().unwrap(),\n"
             f"    );\n"
         )
+    if cat == "shape":
+        # A shape input stays on the host as `[i64; N]`.
+        return (
+            f"    let {name}: {rust_type} = {{\n"
+            f"        let dims: Vec<i64> = read_bytes(&manifest.inputs[{idx}])\n"
+            f"            .chunks_exact(8)\n"
+            f"            .map(|b| i64::from_le_bytes(b.try_into().unwrap()))\n"
+            f"            .collect();\n"
+            f'        dims.try_into().expect("shape input length")\n'
+            f"    }};\n"
+        )
     raise BackendIsNotSupposedToImplementIt(f"Unsupported input type: {rust_type}")
 
 
@@ -401,6 +412,8 @@ def _input_array(arr, rust_type):
                 f"Unsupported input dtype {arr.dtype} for {rust_type}"
             )
         return arr
+    if cat == "shape":
+        return arr.astype(np.int64)
     target = np.bool_ if cat == "scalar_bool" else _SCALAR_RUST_TO_NUMPY[rust_type]
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
