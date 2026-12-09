@@ -757,6 +757,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/sub/sub_shape_tensor.onnx")
         .input("tests/sum/sum.onnx")
         .input("tests/sum/sum_int.onnx")
+        .input("tests/sum/sum_mean_broadcast.onnx")
         .input("tests/svmregressor/svmregressor.onnx")
         .input("tests/svmregressor/svmregressor_logistic.onnx")
         .input("tests/svmregressor/svmregressor_poly.onnx")

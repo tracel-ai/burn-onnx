@@ -1,6 +1,6 @@
 // Include the models for this node type
 use crate::include_models;
-include_models!(sum, sum_int);
+include_models!(sum, sum_int, sum_mean_broadcast);
 
 #[cfg(test)]
 mod tests {
@@ -42,5 +42,28 @@ mod tests {
         let expected = TensorData::from([3i64, 6, 9, 12]);
 
         output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn sum_and_mean_mixed_ranks() {
+        let device = Default::default();
+        let model = sum_mean_broadcast::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/sum_mean_broadcast.bpk"),
+            &device,
+        );
+
+        let a = Tensor::<2>::from_floats([[1., 2., 3.], [4., 5., 6.]], &device);
+        let b = Tensor::<1>::from_floats([10., 20., 30.], &device);
+
+        let (sum, mean) = model.forward(a, b, 2.0);
+
+        sum.to_data().assert_eq(
+            &TensorData::from([[13.5f32, 24.5, 35.5], [16.5, 27.5, 38.5]]),
+            true,
+        );
+        mean.to_data().assert_eq(
+            &TensorData::from([[3.375f32, 6.125, 8.875], [4.125, 6.875, 9.625]]),
+            true,
+        );
     }
 }

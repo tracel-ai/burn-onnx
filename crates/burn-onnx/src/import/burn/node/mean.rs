@@ -10,13 +10,13 @@ impl NodeCodegen for onnx_ir::node::mean::MeanNode {
     }
 
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
-        let inputs = self.inputs.iter().map(|arg| scope.arg(arg));
-
-        let output = arg_to_ident(self.outputs.first().unwrap());
+        let output_arg = self.outputs.first().unwrap();
+        let sum = super::sum::sum_terms(&self.inputs, output_arg, scope);
+        let output = arg_to_ident(output_arg);
         let inputs_len = self.inputs.len() as u32;
 
         quote! {
-            let #output = (#(#inputs)+*) / #inputs_len;
+            let #output = (#sum) / #inputs_len;
         }
     }
 }
@@ -56,6 +56,25 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, a: Tensor<2>, b: Tensor<2>) -> Tensor<2> {
             let output = (a + b) / 2u32;
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_mean_mixed_ranks() {
+        let node = MeanNodeBuilder::new("mean3")
+            .input_scalar("s", DType::F32)
+            .input_scalar_tensor("c", DType::F32)
+            .input_tensor("a", 3, DType::F32)
+            .input_tensor("b", 1, DType::F32)
+            .output_tensor("output", 3, DType::F32)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, s: f32, c: Tensor<1>, a: Tensor<3>, b: Tensor<1>) -> Tensor<3> {
+            let output = ((c).unsqueeze_dims(&[0isize, 1isize]) + a
+                + (b).unsqueeze_dims(&[0isize, 1isize]) + s) / 4u32;
             output
         }
         ");
