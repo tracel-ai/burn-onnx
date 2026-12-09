@@ -13,6 +13,8 @@
 # the result over an empty set as the reduction's identity: the lowest value of
 # the type for Max, the highest for Min, and -inf for LogSumExp.
 
+from pathlib import Path
+
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
@@ -40,7 +42,7 @@ nodes = [
 graph = helper.make_graph(nodes, "reduce_empty_set", [x, xi], outputs, initializer=[axes])
 model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)])
 onnx.checker.check_model(model)
-onnx.save(model, "reduce_empty_set.onnx")
+onnx.save(model, Path(__file__).with_name("reduce_empty_set.onnx"))
 
 feeds = {
     "x": np.zeros((2, 0, 4), dtype=np.float32),

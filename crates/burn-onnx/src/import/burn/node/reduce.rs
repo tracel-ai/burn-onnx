@@ -117,7 +117,7 @@ fn fill_empty_reduction(
         }
     };
     quote! {
-        let input = if input.shape().num_elements() == 0 {
+        let input = if input.dims().contains(&0) {
             let mut shape = input.dims();
             for axis in #reduced_axes {
                 shape[axis] = 1;
@@ -732,7 +732,7 @@ mod tests {
             let output = {
                 {
                     let input = input;
-                    let input = if input.shape().num_elements() == 0 {
+                    let input = if input.dims().contains(&0) {
                         let mut shape = input.dims();
                         for axis in [1usize] {
                             shape[axis] = 1;
@@ -793,7 +793,7 @@ mod tests {
             let output = {
                 {
                     let input = input;
-                    let input = if input.shape().num_elements() == 0 {
+                    let input = if input.dims().contains(&0) {
                         let mut shape = input.dims();
                         for axis in [1usize, 2usize] {
                             shape[axis] = 1;
@@ -1040,7 +1040,7 @@ mod tests {
                 let input_double = input.cast(burn::tensor::DType::F32);
                 let input_max_reduced = {
                     let input = input_double.clone();
-                    let input = if input.shape().num_elements() == 0 {
+                    let input = if input.dims().contains(&0) {
                         let mut shape = input.dims();
                         for axis in [1usize] {
                             shape[axis] = 1;
@@ -1077,7 +1077,7 @@ mod tests {
                 let input_double = input.cast(burn::tensor::DType::F32);
                 let input_max_reduced = {
                     let input = input_double.clone();
-                    let input = if input.shape().num_elements() == 0 {
+                    let input = if input.dims().contains(&0) {
                         let mut shape = input.dims();
                         for axis in [1usize] {
                             shape[axis] = 1;
@@ -1185,7 +1185,7 @@ mod tests {
                 let axes = if axes.is_empty() { (0..3i64).collect() } else { axes };
                 {
                     let input = input;
-                    let input = if input.shape().num_elements() == 0 {
+                    let input = if input.dims().contains(&0) {
                         let mut shape = input.dims();
                         for axis in axes.iter().map(|axis| axis.rem_euclid(3i64) as usize) {
                             shape[axis] = 1;
