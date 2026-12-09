@@ -134,6 +134,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/avg_pool2d/avg_pool2d.onnx")
         .input("tests/avg_pool2d_ceil_mode/avg_pool2d_ceil_mode.onnx")
         .input("tests/batch_norm/batch_norm.onnx")
+        .input("tests/batch_norm/batch_norm_default_epsilon.onnx")
         .input("tests/batch_norm/batch_norm_partial_constant.onnx")
         .input("tests/batch_norm/batch_norm_runtime.onnx")
         .input("tests/bernoulli/bernoulli.onnx")

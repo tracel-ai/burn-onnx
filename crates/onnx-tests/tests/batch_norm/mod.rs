@@ -1,11 +1,16 @@
 // Import the shared macro
 use crate::include_models;
-include_models!(batch_norm, batch_norm_runtime, batch_norm_partial_constant);
+include_models!(
+    batch_norm,
+    batch_norm_runtime,
+    batch_norm_partial_constant,
+    batch_norm_default_epsilon
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::tensor::{Device, Shape, Tensor};
+    use burn::tensor::{Device, Shape, Tensor, TensorData, Tolerance};
     use float_cmp::ApproxEq;
 
     #[test]
@@ -85,5 +90,28 @@ mod tests {
             3.166f32.approx_eq(output_sum, (1.0e-2, 2)),
             "Expected sum ~3.166, got {output_sum}"
         );
+    }
+
+    /// No epsilon attribute: the ONNX default 1e-5 applies. The first channel has zero
+    /// variance, so a zero epsilon would divide by zero.
+    #[test]
+    fn batch_norm_default_epsilon() {
+        let device: Device = Default::default();
+        let model = batch_norm_default_epsilon::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/batch_norm_default_epsilon.bpk"),
+            &device,
+        );
+        let input = Tensor::<3>::from_floats([[[0.01, -0.02], [1.5, 0.5], [0.0, -1.0]]], &device);
+
+        let output = model.forward(input);
+
+        let expected = TensorData::from([[
+            [3.162_277_7f32, -6.324_555_4],
+            [2.999_99, 1.0],
+            [-0.500_01, -1.499_99],
+        ]]);
+        output
+            .to_data()
+            .assert_approx_eq::<f32>(&expected, Tolerance::default());
     }
 }
