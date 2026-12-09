@@ -8,13 +8,19 @@ include_models!(
     bitshift_right,
     bitshift_right_scalar,
     scalar_bitshift_right,
-    scalar_bitshift_right_scalar
+    scalar_bitshift_right_scalar,
+    bitshift_left_out_of_range,
+    bitshift_right_out_of_range,
+    bitshift_left_scalar_out_of_range,
+    bitshift_right_scalar_out_of_range,
+    bitshift_left_uint8_out_of_range,
+    bitshift_right_uint8_out_of_range
 );
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::tensor::{Device, Int, Tensor, TensorData};
+    use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
     #[test]
     fn bitshift_left_tensors() {
@@ -124,5 +130,134 @@ mod tests {
         let output = model.forward(lhs, rhs);
         // 16 >> 2 = 4
         assert_eq!(output, 4);
+    }
+
+    // Opset 28: a shift by a negative amount or by at least the bit width gives the
+    // sign fill alone, 0 or -1 for a right shift of a negative signed value.
+
+    fn i8_inputs(device: &Device) -> (Tensor<2, Int>, Tensor<2, Int>) {
+        let x = Tensor::<2, Int>::from_data(
+            TensorData::from([[-8i8, 4, -1], [64, -128, 3]]),
+            (device, DType::I8),
+        );
+        let y =
+            Tensor::<2, Int>::from_data(TensorData::from([[-1i8, 8, 100]]), (device, DType::I8));
+        (x, y)
+    }
+
+    fn u8_inputs(device: &Device) -> (Tensor<1, Int>, Tensor<1, Int>) {
+        let x =
+            Tensor::<1, Int>::from_data(TensorData::from([255u8, 128, 1, 3]), (device, DType::U8));
+        let y =
+            Tensor::<1, Int>::from_data(TensorData::from([8u8, 7, 200, 1]), (device, DType::U8));
+        (x, y)
+    }
+
+    fn i32_input(device: &Device) -> Tensor<1, Int> {
+        Tensor::<1, Int>::from_data(TensorData::from([-8i32, 4, -1, 7]), (device, DType::I32))
+    }
+
+    #[test]
+    fn bitshift_left_out_of_range_tensors() {
+        let device = Default::default();
+        let model = bitshift_left_out_of_range::Model::new(&device);
+        let (x, y) = i8_inputs(&device);
+        let output = model.forward(x, y);
+        let expected = TensorData::from([[0i8, 0, 0], [0, 0, 0]]);
+
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn bitshift_right_out_of_range_tensors() {
+        let device = Default::default();
+        let model = bitshift_right_out_of_range::Model::new(&device);
+        let (x, y) = i8_inputs(&device);
+        let output = model.forward(x, y);
+        let expected = TensorData::from([[-1i8, 0, -1], [0, -1, 0]]);
+
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn bitshift_left_out_of_range_scalar_shift() {
+        let device = Default::default();
+        let model = bitshift_left_scalar_out_of_range::Model::new(&device);
+        let expected = TensorData::from([0i32, 0, 0, 0]);
+
+        model
+            .forward(i32_input(&device), 32)
+            .to_data()
+            .assert_eq(&expected, true);
+        model
+            .forward(i32_input(&device), -1)
+            .to_data()
+            .assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn bitshift_right_out_of_range_scalar_shift() {
+        let device = Default::default();
+        let model = bitshift_right_scalar_out_of_range::Model::new(&device);
+        let expected = TensorData::from([-1i32, 0, -1, 0]);
+
+        model
+            .forward(i32_input(&device), 40)
+            .to_data()
+            .assert_eq(&expected, true);
+        model
+            .forward(i32_input(&device), -3)
+            .to_data()
+            .assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn bitshift_left_out_of_range_uint8() {
+        let device = Default::default();
+        let model = bitshift_left_uint8_out_of_range::Model::new(&device);
+        let (x, y) = u8_inputs(&device);
+        let output = model.forward(x, y);
+        let expected = TensorData::from([0u8, 0, 0, 6]);
+
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn bitshift_right_out_of_range_uint8() {
+        let device = Default::default();
+        let model = bitshift_right_uint8_out_of_range::Model::new(&device);
+        let (x, y) = u8_inputs(&device);
+        let output = model.forward(x, y);
+        let expected = TensorData::from([0u8, 1, 0, 1]);
+
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn scalar_bitshift_out_of_range_tensor_shift() {
+        let device = Default::default();
+        let shift = || {
+            Tensor::<1, Int>::from_data(TensorData::from([-1i32, 0, 31, 32]), (&device, DType::I32))
+        };
+
+        let left = scalar_bitshift_left::Model::new(&device).forward(-3, shift());
+        left.to_data()
+            .assert_eq(&TensorData::from([0i32, -3, i32::MIN, 0]), true);
+
+        let right = scalar_bitshift_right::Model::new(&device).forward(-3, shift());
+        right
+            .to_data()
+            .assert_eq(&TensorData::from([-1i32, -3, -1, -1]), true);
+    }
+
+    #[test]
+    fn scalar_bitshift_out_of_range_scalar_shift() {
+        let device: Device = Default::default();
+        let left = scalar_bitshift_left_scalar::Model::new(&device);
+        let right = scalar_bitshift_right_scalar::Model::new(&device);
+
+        assert_eq!(left.forward(5, 32), 0);
+        assert_eq!(right.forward(-5, -1), -1);
+        assert_eq!(right.forward(5, 33), 0);
     }
 }
