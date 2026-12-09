@@ -10,7 +10,8 @@
 # used to generate models: attention_rank1_mask.onnx,
 # attention_softmax_precision.onnx, attention_local_window_past.onnx,
 # attention_bidirectional_window.onnx, attention_window_qk_output.onnx,
-# attention_window_lengths.onnx
+# attention_window_lengths.onnx, attention_softmax_precision_downcast.onnx,
+# attention_softmax_precision_downcast_no_mask.onnx, attention_mask_named_positions.onnx
 #
 # - a rank-1 bool mask, which broadcasts right-aligned over [batch, heads, q, kv];
 # - softmax_precision=DOUBLE with the post-softmax qk_matmul_output (mode 3) and
@@ -18,7 +19,10 @@
 # - the opset 25 sliding window (left_window_size / right_window_size): a causal
 #   window offset by a KV cache, a bidirectional window combined with a float
 #   mask, a window on the hand-written path that exposes qk_matmul_output, and a
-#   window over an external cache (nonpad_kv_seqlen), offset per batch.
+#   window over an external cache (nonpad_kv_seqlen), offset per batch;
+# - softmax_precision=FLOAT16 where finite scores overflow to -inf in the cast, from
+#   the mask or from Q * K, which gives zeros rather than NaN;
+# - a causal bool mask named like a temporary in the generated code.
 
 import numpy as np
 import onnx
@@ -176,6 +180,53 @@ def main():
         },
         is_causal=1,
         left_window_size=1,
+    )
+
+    # The last query overflows float16 through its scores, and the first one through
+    # the mask of the first model.
+    q = np.array([[[[0.01, 0.0], [0.0, 0.01], [-1000.0, -1000.0]]]], dtype=np.float32)
+    k = np.array([[[[300.0, 300.0], [400.0, 200.0]]]], dtype=np.float32)
+    v = np.array([[[[1.0, 2.0], [3.0, 5.0]]]], dtype=np.float32)
+    qkv = [("q", f, [1, 1, 3, 2]), ("k", f, [1, 1, 2, 2]), ("v", f, [1, 1, 2, 2])]
+    build(
+        "attention_softmax_precision_downcast",
+        23,
+        qkv + [("mask", f, [3, 2])],
+        [("y", [1, 1, 3, 2])],
+        ["q", "k", "v", "mask"],
+        ["y"],
+        {
+            "q": q,
+            "k": k,
+            "v": v,
+            "mask": np.array([[-1e9, -1e9], [0.0, 0.5], [0.0, 0.0]], dtype=np.float32),
+        },
+        softmax_precision=TensorProto.FLOAT16,
+    )
+    build(
+        "attention_softmax_precision_downcast_no_mask",
+        23,
+        qkv,
+        [("y", [1, 1, 3, 2])],
+        ["q", "k", "v"],
+        ["y"],
+        {"q": q, "k": k, "v": v},
+        softmax_precision=TensorProto.FLOAT16,
+    )
+    build(
+        "attention_mask_named_positions",
+        23,
+        qkv + [("positions", TensorProto.BOOL, [3, 2])],
+        [("y", [1, 1, 3, 2])],
+        ["q", "k", "v", "positions"],
+        ["y"],
+        {
+            "q": q,
+            "k": k,
+            "v": v,
+            "positions": np.array([[True, True], [True, True], [False, True]]),
+        },
+        is_causal=1,
     )
 
 

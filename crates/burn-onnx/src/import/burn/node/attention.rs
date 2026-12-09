@@ -433,8 +433,12 @@ fn forward_burn_attention(
     let has_user_mask = hide.is_some() || bias.is_some();
     let mask = match (hide, positions) {
         (Some(hide), Some(positions)) => {
-            body.extend(quote! { let positions = #positions; });
-            Some(quote! { #hide.expand(positions.dims()).bool_or(positions) })
+            // The user mask is read first, so that `positions` cannot shadow it.
+            Some(quote! {{
+                let hide = #hide;
+                let positions = #positions;
+                hide.expand(positions.dims()).bool_or(positions)
+            }})
         }
         (hide, positions) => hide.or(positions),
     };
@@ -598,36 +602,42 @@ fn forward_custom(
         let inv_softcap = 1.0 / softcap;
         quote! { let qk = (qk * #inv_softcap).tanh() * #softcap; }
     });
-    let (add_bias, row_guard) = if masked {
-        (
-            quote! { let qk = qk + score_bias.clone(); },
-            // A query row with every key hidden has no softmax; ONNX defines it as
-            // zeros.
-            quote! {
-                let scores = {
-                    let hidden_rows = score_bias.max_dim(3).equal_elem(f32::NEG_INFINITY);
-                    let dims = scores.dims();
-                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
-                };
-            },
-        )
-    } else {
-        (quote! {}, quote! {})
-    };
+    let add_bias = masked.then(|| quote! { let qk = qk + score_bias.clone(); });
 
     // softmax_precision: the softmax runs in the requested type, and its result is
-    // cast back to Q's type.
+    // cast back to Q's type. The cast can overflow finite scores to -inf.
     let (to_precision, from_precision) = match softmax_cast(node) {
         Some(precision) => {
             let precision = precision.to_tokens();
             let q_dtype = node.inputs[0].ty.elem_type().to_tokens();
             (
-                quote! { let qk = qk.cast(#precision); },
+                quote! {
+                    let qk = qk.cast(#precision);
+                    let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
+                },
                 quote! { let scores = scores.cast(#q_dtype); },
             )
         }
         None => (quote! {}, quote! {}),
     };
+
+    // A query row with every key hidden has no softmax; ONNX defines it as zeros.
+    let masked_rows = quote! { score_bias.max_dim(3).equal_elem(f32::NEG_INFINITY) };
+    let hidden_rows = match (masked, softmax_cast(node).is_some()) {
+        (true, true) => Some(quote! { #masked_rows.bool_or(overflowed_rows) }),
+        (true, false) => Some(masked_rows),
+        (false, true) => Some(quote! { overflowed_rows }),
+        (false, false) => None,
+    };
+    let row_guard = hidden_rows.map(|hidden_rows| {
+        quote! {
+            let scores = {
+                let hidden_rows = #hidden_rows;
+                let dims = scores.dims();
+                scores.mask_fill(hidden_rows.expand(dims), 0.0)
+            };
+        }
+    });
 
     quote! {
         let (#(#output_names,)*) = {
@@ -2800,28 +2810,27 @@ mod tests {
                 let q = query;
                 let k = key;
                 let v = value;
-                let positions = {
-                    let [batch, heads, q_len, _] = q.dims();
-                    let k_len = k.dims()[2];
-                    let rows = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([q_len, 1])
-                        .expand([q_len, k_len]);
-                    let cols = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([1, k_len])
-                        .expand([q_len, k_len]);
-                    cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                let hide = {
+                    let hide = attn_mask.bool_not().unsqueeze::<4>();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
                 };
-                let hide = attn_mask
-                    .bool_not()
-                    .unsqueeze::<4>()
-                    .expand(positions.dims())
-                    .bool_or(positions);
                 let hidden_rows = hide.clone().all_dim(3);
                 let output = burn::tensor::module::attention(
                     q,
@@ -2871,24 +2880,27 @@ mod tests {
                 let q = query;
                 let k = key;
                 let v = value;
-                let positions = {
-                    let [batch, heads, q_len, _] = q.dims();
-                    let k_len = k.dims()[2];
-                    let rows = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([q_len, 1])
-                        .expand([q_len, k_len]);
-                    let cols = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([1, k_len])
-                        .expand([q_len, k_len]);
-                    cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                let hide = {
+                    let hide = padding.bool_not();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
                 };
-                let hide = padding.bool_not().expand(positions.dims()).bool_or(positions);
                 let hidden_rows = hide.clone().all_dim(3);
                 let output = burn::tensor::module::attention(
                     q,
@@ -3100,7 +3112,13 @@ mod tests {
                 let k_transpose = k_scaled.transpose();
                 let qk = q_scaled.matmul(k_transpose);
                 let qk = qk.cast(burn::tensor::DType::F64);
+                let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
                 let scores = softmax(qk, 3);
+                let scores = {
+                    let hidden_rows = overflowed_rows;
+                    let dims = scores.dims();
+                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
                 let scores = scores.cast(burn::tensor::DType::F32);
                 let qk_output = scores.clone();
                 let output = scores.matmul(v);
@@ -3138,7 +3156,13 @@ mod tests {
                 let k_transpose = k_scaled.transpose();
                 let qk = q_scaled.matmul(k_transpose);
                 let qk = qk.cast(burn::tensor::DType::F32);
+                let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
                 let scores = softmax(qk, 3);
+                let scores = {
+                    let hidden_rows = overflowed_rows;
+                    let dims = scores.dims();
+                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
                 let scores = scores.cast(burn::tensor::DType::F16);
                 let output = scores.matmul(v);
                 (output,)
@@ -3270,33 +3294,32 @@ mod tests {
                 let present_value = Tensor::cat([past_value, v].to_vec(), 2);
                 let v = present_value.clone();
                 let past_len = k.dims()[2] - new_len;
-                let positions = {
-                    let [batch, heads, q_len, _] = q.dims();
-                    let k_len = k.dims()[2];
-                    let rows = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([q_len, 1])
-                        .add_scalar(past_len as i64)
-                        .expand([q_len, k_len]);
-                    let cols = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([1, k_len])
-                        .expand([q_len, k_len]);
-                    cols.clone()
-                        .greater(rows.clone())
-                        .bool_or(cols.lower(rows.sub_scalar(2i64)))
-                        .unsqueeze::<4>()
-                        .expand([batch, heads, q_len, k_len])
+                let hide = {
+                    let hide = mask.bool_not().unsqueeze::<4>();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .add_scalar(past_len as i64)
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.clone()
+                            .greater(rows.clone())
+                            .bool_or(cols.lower(rows.sub_scalar(2i64)))
+                            .unsqueeze::<4>()
+                            .expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
                 };
-                let hide = mask
-                    .bool_not()
-                    .unsqueeze::<4>()
-                    .expand(positions.dims())
-                    .bool_or(positions);
                 let hidden_rows = hide.clone().all_dim(3);
                 let output = burn::tensor::module::attention(
                     q,

@@ -31,7 +31,10 @@ include_models!(
     attention_local_window_past,
     attention_bidirectional_window,
     attention_window_qk_output,
-    attention_window_lengths
+    attention_window_lengths,
+    attention_softmax_precision_downcast,
+    attention_softmax_precision_downcast_no_mask,
+    attention_mask_named_positions
 );
 
 #[cfg(test)]
@@ -923,5 +926,69 @@ mod tests {
             ]),
             Tolerance::absolute(1e-4),
         );
+    }
+
+    /// Q, K and V of the downcast and `positions` models. The last query's scores are
+    /// far below the float16 range.
+    fn small_qkv(device: &burn::tensor::Device) -> (Tensor<4>, Tensor<4>, Tensor<4>) {
+        (
+            Tensor::from_floats([[[[0.01, 0.0], [0.0, 0.01], [-1000.0, -1000.0]]]], device),
+            Tensor::from_floats([[[[300.0, 300.0], [400.0, 200.0]]]], device),
+            Tensor::from_floats([[[[1.0, 2.0], [3.0, 5.0]]]], device),
+        )
+    }
+
+    #[test]
+    fn attention_softmax_precision_downcast() {
+        // The cast to float16 turns a finite mask row (first query) and finite scores
+        // (last query) into -inf. Such rows are zeros, not NaN.
+        let device = Default::default();
+        let model = attention_softmax_precision_downcast::Model::new(&device);
+        let (q, k, v) = small_qkv(&device);
+        let mask = Tensor::<2>::from_floats([[-1e9, -1e9], [0.0, 0.5], [0.0, 0.0]], &device);
+
+        model
+            .forward(q, k, v, mask)
+            .to_data()
+            .assert_approx_eq::<f32>(
+                &TensorData::from([[[[0.0f32, 0.0], [1.897_217, 3.345_947], [0.0, 0.0]]]]),
+                Tolerance::absolute(5e-3),
+            );
+    }
+
+    #[test]
+    fn attention_softmax_precision_downcast_no_mask() {
+        let device = Default::default();
+        let model = attention_softmax_precision_downcast_no_mask::Model::new(&device);
+        let (q, k, v) = small_qkv(&device);
+
+        model.forward(q, k, v).to_data().assert_approx_eq::<f32>(
+            &TensorData::from([[[
+                [2.340_088f32, 4.010_254],
+                [1.660_889, 2.991_455],
+                [0.0, 0.0],
+            ]]]),
+            Tolerance::absolute(5e-3),
+        );
+    }
+
+    #[test]
+    fn attention_mask_named_positions() {
+        // The mask has the name of a temporary in the generated code.
+        let device = Default::default();
+        let model = attention_mask_named_positions::Model::new(&device);
+        let (q, k, v) = small_qkv(&device);
+        let mask = Tensor::<2, Bool>::from_data(
+            TensorData::from([[true, true], [true, true], [false, true]]),
+            &device,
+        );
+
+        model
+            .forward(q, k, v, mask)
+            .to_data()
+            .assert_approx_eq::<f32>(
+                &TensorData::from([[[[1.0f32, 2.0], [1.660_477, 2.990_716], [3.0, 5.0]]]]),
+                Tolerance::absolute(1e-4),
+            );
     }
 }
