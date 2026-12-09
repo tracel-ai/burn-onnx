@@ -10,7 +10,8 @@ include_models!(
     pad_runtime_axes,
     pad_optional_constant_value,
     pad_ndim,
-    pad_bool
+    pad_bool,
+    pad_rank1_constant_value
 );
 
 #[cfg(test)]
@@ -368,6 +369,33 @@ mod tests {
                 [false, false, true, false, false, false],
                 [false, true, true, false, false, false],
             ]),
+            true,
+        );
+    }
+
+    #[test]
+    fn pad_rank1_constant_value() {
+        let device = Default::default();
+        let model = pad_rank1_constant_value::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/pad_rank1_constant_value.bpk"),
+            &device,
+        );
+
+        let input = Tensor::<2>::from_floats([[1., 2.], [3., 4.]], &device);
+        let constant_value = Tensor::<1>::from_floats([5.0], &device);
+        let (output_runtime, output_static) = model.forward(input, constant_value);
+
+        output_runtime.to_data().assert_eq(
+            &TensorData::from([
+                [5.0_f32, 5., 5., 5.],
+                [5., 1., 2., 5.],
+                [5., 3., 4., 5.],
+                [5., 5., 5., 5.],
+            ]),
+            true,
+        );
+        output_static.to_data().assert_eq(
+            &TensorData::from([[-2.5_f32, 1., 2., -2.5], [-2.5, 3., 4., -2.5]]),
             true,
         );
     }
