@@ -11,7 +11,7 @@
 use derive_new::new;
 use onnx_ir_derive::NodeBuilder;
 
-use crate::ir::{ArgType, Argument, Node, RawNode};
+use crate::ir::{ArgType, Argument, DType, Node, RawNode};
 use crate::processor::{
     InputSpec, NodeProcessor, NodeSpec, OutputPreferences, OutputSpec, ProcessError,
 };
@@ -76,10 +76,10 @@ impl NodeProcessor for ReverseSequenceProcessor {
         }
 
         match &node.inputs[1].ty {
-            ArgType::Tensor(t) if t.rank == 1 && t.dtype.is_int() => {}
+            ArgType::Tensor(t) if t.rank == 1 && t.dtype == DType::I64 => {}
             other => {
                 return Err(ProcessError::TypeMismatch {
-                    expected: "rank 1 integer Tensor for 'sequence_lens'".to_string(),
+                    expected: "rank 1 INT64 Tensor for 'sequence_lens'".to_string(),
                     actual: format!("{other:?}"),
                 });
             }
@@ -93,6 +93,19 @@ impl NodeProcessor for ReverseSequenceProcessor {
             return Err(ProcessError::Custom(format!(
                 "ReverseSequence: batch_axis and time_axis must be 0 and 1 in some order, got batch_axis={} and time_axis={}",
                 config.batch_axis, config.time_axis
+            )));
+        }
+
+        let known_dim = |input: usize, axis: usize| {
+            let shape = node.inputs[input].ty.static_shape()?;
+            shape.get(axis).copied().flatten()
+        };
+        if let (Some(batch), Some(lens)) =
+            (known_dim(0, config.batch_axis as usize), known_dim(1, 0))
+            && batch != lens
+        {
+            return Err(ProcessError::Custom(format!(
+                "ReverseSequence: 'sequence_lens' has {lens} elements but the batch axis has size {batch}"
             )));
         }
 
@@ -126,13 +139,14 @@ impl NodeProcessor for ReverseSequenceProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{DType, NodeType};
+    use crate::ir::NodeType;
     use crate::node::test_utils::TestNodeBuilder;
 
     fn build(batch_axis: Option<i64>, time_axis: Option<i64>) -> RawNode {
+        let batch_size = if batch_axis == Some(0) { 4 } else { 2 };
         let mut builder = TestNodeBuilder::new(NodeType::ReverseSequence, "test_rs")
             .input_tensor_f32("input", 3, Some(vec![4, 2, 3]))
-            .input_tensor_i64("sequence_lens", 1, Some(vec![2]))
+            .input_tensor_i64("sequence_lens", 1, Some(vec![batch_size]))
             .output_tensor_f32("output", 3, None);
         if let Some(b) = batch_axis {
             builder = builder.attr_int("batch_axis", b);
@@ -191,6 +205,33 @@ mod tests {
             .infer_types(&mut node, 10, &OutputPreferences::new())
             .unwrap_err();
         assert!(matches!(err, ProcessError::Custom(_)));
+    }
+
+    #[test]
+    fn test_sequence_lens_length_mismatch_rejected() {
+        // The default batch axis (1) has size 2.
+        let mut node = TestNodeBuilder::new(NodeType::ReverseSequence, "test_rs")
+            .input_tensor_f32("input", 3, Some(vec![4, 2, 3]))
+            .input_tensor_i64("sequence_lens", 1, Some(vec![3]))
+            .output_tensor_f32("output", 3, None)
+            .build();
+        let err = ReverseSequenceProcessor
+            .infer_types(&mut node, 10, &OutputPreferences::new())
+            .unwrap_err();
+        assert!(matches!(err, ProcessError::Custom(ref m) if m.contains("has 3 elements")));
+    }
+
+    #[test]
+    fn test_non_int64_sequence_lens_rejected() {
+        let mut node = TestNodeBuilder::new(NodeType::ReverseSequence, "test_rs")
+            .input_tensor_f32("input", 2, None)
+            .input_tensor_i32("sequence_lens", 1, None)
+            .output_tensor_f32("output", 2, None)
+            .build();
+        let err = ReverseSequenceProcessor
+            .infer_types(&mut node, 10, &OutputPreferences::new())
+            .unwrap_err();
+        assert!(matches!(err, ProcessError::TypeMismatch { .. }));
     }
 
     #[test]

@@ -31,11 +31,13 @@ impl NodeCodegen for onnx_ir::reverse_sequence::ReverseSequenceNode {
             quote! {}
         };
 
+        // Both inputs are read first, so that no temporary can shadow them.
         // Index t along the time axis reads `len - 1 - t` when t < len and t otherwise.
         quote! {
             let #output = {
-                let dims = #input.dims();
-                let device = #input.device();
+                let (input, lens) = (#input, #sequence_lens);
+                let dims = input.dims();
+                let device = input.device();
                 let grid = [dims[0], dims[1]];
                 let steps = Tensor::<1, Int>::arange(
                     0..dims[#time_axis] as i64,
@@ -43,7 +45,7 @@ impl NodeCodegen for onnx_ir::reverse_sequence::ReverseSequenceNode {
                 )
                 .reshape(#steps_shape)
                 .expand(grid);
-                let lens = #sequence_lens
+                let lens = lens
                     .cast(burn::tensor::DType::I64)
                     .reshape(#lens_shape)
                     .expand(grid);
@@ -52,7 +54,7 @@ impl NodeCodegen for onnx_ir::reverse_sequence::ReverseSequenceNode {
                     .clone()
                     .mask_where(steps.lower(lens), reversed)
                     #broadcast;
-                #input.gather(#time_axis, indices)
+                input.gather(#time_axis, indices)
             };
         }
     }
@@ -80,6 +82,7 @@ mod tests {
         assert_snapshot!(node(2, 1, 0), @r"
         pub fn forward(&self, input: Tensor<2>, sequence_lens: Tensor<1, Int>) -> Tensor<2> {
             let output = {
+                let (input, lens) = (input, sequence_lens);
                 let dims = input.dims();
                 let device = input.device();
                 let grid = [dims[0], dims[1]];
@@ -89,10 +92,7 @@ mod tests {
                 >::arange(0..dims[0] as i64, (&device, burn::tensor::DType::I64))
                     .reshape([-1, 1])
                     .expand(grid);
-                let lens = sequence_lens
-                    .cast(burn::tensor::DType::I64)
-                    .reshape([1, -1])
-                    .expand(grid);
+                let lens = lens.cast(burn::tensor::DType::I64).reshape([1, -1]).expand(grid);
                 let reversed = lens.clone().sub(steps.clone()).sub_scalar(1);
                 let indices = steps.clone().mask_where(steps.lower(lens), reversed);
                 input.gather(0, indices)
@@ -107,6 +107,7 @@ mod tests {
         assert_snapshot!(node(3, 0, 1), @r"
         pub fn forward(&self, input: Tensor<3>, sequence_lens: Tensor<1, Int>) -> Tensor<3> {
             let output = {
+                let (input, lens) = (input, sequence_lens);
                 let dims = input.dims();
                 let device = input.device();
                 let grid = [dims[0], dims[1]];
@@ -116,10 +117,7 @@ mod tests {
                 >::arange(0..dims[1] as i64, (&device, burn::tensor::DType::I64))
                     .reshape([1, -1])
                     .expand(grid);
-                let lens = sequence_lens
-                    .cast(burn::tensor::DType::I64)
-                    .reshape([-1, 1])
-                    .expand(grid);
+                let lens = lens.cast(burn::tensor::DType::I64).reshape([-1, 1]).expand(grid);
                 let reversed = lens.clone().sub(steps.clone()).sub_scalar(1);
                 let indices = steps
                     .clone()

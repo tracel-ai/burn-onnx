@@ -17,12 +17,14 @@ from onnx.reference import ReferenceEvaluator
 OPSET = 10
 
 
-def build_model(name, elem_type, shape, batch_size, **attrs):
-    x = helper.make_tensor_value_info("input", elem_type, shape)
-    lens = helper.make_tensor_value_info("sequence_lens", TensorProto.INT64, [batch_size])
+def build_model(
+    name, elem_type, shape, batch_size, inputs=("input", "sequence_lens"), **attrs
+):
+    x = helper.make_tensor_value_info(inputs[0], elem_type, shape)
+    lens = helper.make_tensor_value_info(inputs[1], TensorProto.INT64, [batch_size])
     y = helper.make_tensor_value_info("output", elem_type, shape)
     node = helper.make_node(
-        "ReverseSequence", ["input", "sequence_lens"], ["output"], name=name, **attrs
+        "ReverseSequence", list(inputs), ["output"], name=name, **attrs
     )
     graph = helper.make_graph([node], name, [x, lens], [y])
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
@@ -31,7 +33,8 @@ def build_model(name, elem_type, shape, batch_size, **attrs):
 def run(model, file_name, x, lens):
     onnx.checker.check_model(model)
     onnx.save(model, file_name)
-    out = ReferenceEvaluator(model).run(None, {"input": x, "sequence_lens": lens})[0]
+    names = [i.name for i in model.graph.input]
+    out = ReferenceEvaluator(model).run(None, dict(zip(names, (x, lens))))[0]
     print(f"{file_name}:", out.tolist())
 
 
@@ -40,6 +43,12 @@ def main():
     model = build_model("reverse_sequence_time_major", TensorProto.INT64, [4, 3], 3)
     x = np.arange(12, dtype=np.int64).reshape(4, 3)
     run(model, "reverse_sequence_time_major.onnx", x, np.array([4, 2, 1], dtype=np.int64))
+
+    # Inputs named like temporaries of the generated code.
+    model = build_model(
+        "reverse_sequence_names", TensorProto.INT64, [4, 3], 3, inputs=("lens", "dims")
+    )
+    run(model, "reverse_sequence_names.onnx", x, np.array([4, 2, 1], dtype=np.int64))
 
     # Batch-major rank 3 input: the trailing feature dim moves with each time step.
     model = build_model(

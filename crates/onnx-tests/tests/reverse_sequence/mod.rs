@@ -1,5 +1,9 @@
 use crate::include_models;
-include_models!(reverse_sequence_time_major, reverse_sequence_batch_major);
+include_models!(
+    reverse_sequence_time_major,
+    reverse_sequence_batch_major,
+    reverse_sequence_names
+);
 
 #[cfg(test)]
 mod tests {
@@ -11,6 +15,24 @@ mod tests {
         let device = Default::default();
         let model = reverse_sequence_time_major::Model::from_file(
             concat!(env!("OUT_DIR"), "/model/reverse_sequence_time_major.bpk"),
+            &device,
+        );
+
+        let input = Tensor::<1, Int>::arange(0..12, (&device, DType::I64)).reshape([4, 3]);
+        let lens =
+            Tensor::<1, Int>::from_data(TensorData::from([4i64, 2, 1]), (&device, DType::I64));
+        let output = model.forward(input, lens);
+
+        let expected = TensorData::from([[9i64, 4, 2], [6, 1, 5], [3, 7, 8], [0, 10, 11]]);
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    /// The graph inputs are named `lens` and `dims`, like temporaries of the generated code.
+    #[test]
+    fn reverse_sequence_names_test() {
+        let device = Default::default();
+        let model = reverse_sequence_names::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/reverse_sequence_names.bpk"),
             &device,
         );
 
