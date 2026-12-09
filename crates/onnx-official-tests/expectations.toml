@@ -1637,26 +1637,22 @@ status = "pass"
 status = "pass"
 
 [test_center_crop_pad_crop]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_and_pad]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_and_pad_expanded]
 status = "pass"
 
 [test_center_crop_pad_crop_axes_chw]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_axes_chw_expanded]
 status = "pass"
 
 [test_center_crop_pad_crop_axes_hwc]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_axes_hwc_expanded]
 status = "pass"
@@ -1665,15 +1661,13 @@ status = "pass"
 status = "pass"
 
 [test_center_crop_pad_crop_negative_axes_hwc]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_negative_axes_hwc_expanded]
 status = "pass"
 
 [test_center_crop_pad_pad]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_pad_expanded]
 status = "pass"

@@ -606,6 +606,10 @@ impl ProcessorRegistry {
             Box::new(crate::node::nonzero::NonZeroProcessor),
         );
         registry.register(
+            NodeType::CenterCropPad,
+            Box::new(crate::node::center_crop_pad::CenterCropPadProcessor),
+        );
+        registry.register(
             NodeType::Compress,
             Box::new(crate::node::compress::CompressProcessor),
         );

@@ -210,6 +210,7 @@ SUPPORTED_OPS = {
     "DequantizeLinear": "dequantize_linear",
     "Where": "where_op_gen",
     "NonZero": "nonzero",
+    "CenterCropPad": "center_crop_pad",
     "Compress": "compress",
     "Constant": "constant",
     "ConstantOfShape": "constant_of_shape",
@@ -819,6 +820,14 @@ def make_nonzero(op_name: str, opset: int):
     out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.INT64, None)
     node = helper.make_node(op_name, [_p(op_name, "input")], [_p(op_name, "output")], name=_p(op_name, "node"))
     return [node], [inp], [out], []
+
+
+def make_center_crop_pad(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [3, 8, 5])
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, None)
+    shape = numpy_helper.from_array(np.array([6, 7], dtype=np.int64), name=_p(op_name, "shape"))
+    node = helper.make_node(op_name, [_p(op_name, "input"), _p(op_name, "shape")], [_p(op_name, "output")], name=_p(op_name, "node"), axes=[1, 2])
+    return [node], [inp], [out], [shape]
 
 
 def make_compress(op_name: str, opset: int):
@@ -1531,6 +1540,7 @@ GENERATORS = {
     "cast": make_cast,
     "where_op_gen": make_where_op_gen,
     "nonzero": make_nonzero,
+    "center_crop_pad": make_center_crop_pad,
     "compress": make_compress,
     "constant": make_constant,
     "constant_of_shape": make_constant_of_shape,

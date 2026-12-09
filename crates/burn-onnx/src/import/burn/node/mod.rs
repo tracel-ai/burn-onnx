@@ -44,6 +44,7 @@ pub(crate) mod cast;
 pub(crate) mod cast_like;
 pub(crate) mod ceil;
 pub(crate) mod celu;
+pub(crate) mod center_crop_pad;
 pub(crate) mod clip;
 pub(crate) mod col2im;
 pub(crate) mod compress;

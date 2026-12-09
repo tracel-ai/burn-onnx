@@ -69,6 +69,7 @@ pub mod bitwisexor;
 pub mod blackman_window;
 pub mod cast;
 pub mod cast_like;
+pub mod center_crop_pad;
 pub mod clip;
 pub mod col2im;
 pub mod comparison;

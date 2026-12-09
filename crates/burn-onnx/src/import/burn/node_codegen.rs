@@ -336,6 +336,7 @@ impl_node_codegen_dispatch! {
     ArgMin,
     TopK,
     NonZero,
+    CenterCropPad,
     Compress,
     OneHot,
     Pow,

@@ -37,6 +37,7 @@ pub mod cast;
 pub mod cast_like;
 pub mod ceil;
 pub mod celu;
+pub mod center_crop_pad;
 pub mod clip;
 pub mod col2im;
 pub mod compress;

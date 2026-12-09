@@ -180,6 +180,8 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/col2im/col2im_complex.onnx")
         .input("tests/col2im/col2im_asym.onnx")
         .input("tests/col2im/col2im_1d.onnx")
+        .input("tests/center_crop_pad/center_crop_pad_runtime.onnx")
+        .input("tests/center_crop_pad/center_crop_pad_static.onnx")
         .input("tests/compress/compress_3d.onnx")
         .input("tests/compress/compress_all_false.onnx")
         .input("tests/compress/compress_axis0.onnx")
