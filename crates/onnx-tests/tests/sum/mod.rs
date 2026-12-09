@@ -1,6 +1,6 @@
 // Include the models for this node type
 use crate::include_models;
-include_models!(sum, sum_int, sum_mean_broadcast);
+include_models!(sum, sum_int, sum_mean_broadcast, sum_scalar_order);
 
 #[cfg(test)]
 mod tests {
@@ -65,5 +65,23 @@ mod tests {
             &TensorData::from([[3.375f32, 6.125, 8.875], [4.125, 6.875, 9.625]]),
             true,
         );
+    }
+
+    #[test]
+    fn sum_adds_in_input_order() {
+        // The values cancel, so any other order gives a different f32 result.
+        let device = Default::default();
+        let model = sum_scalar_order::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/sum_scalar_order.bpk"),
+            &device,
+        );
+
+        let a = Tensor::<1>::from_floats([-1e8, 0.], &device);
+        let b = Tensor::<1>::from_floats([1., -1e8], &device);
+
+        model
+            .forward(1.0, 1e8, a, 3.0, b)
+            .to_data()
+            .assert_eq(&TensorData::from([4.0f32, 0.]), true);
     }
 }

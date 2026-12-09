@@ -4,19 +4,17 @@ use super::prelude::*;
 ///
 /// ONNX broadcasts the inputs against each other, but Burn's `+` only adds tensors
 /// of one rank, and a tensor plus a native scalar only with the tensor on the left.
-/// So on-device inputs come first, each lifted to the output rank, and native
-/// scalars follow.
+/// So each on-device input is lifted to the output rank, and native scalars ahead of
+/// the first one are added to its right. `s + a` equals `a + s`, so the result is still
+/// that of adding in input order, which matters for floats.
 pub(crate) fn sum_terms(
     inputs: &[Argument],
     output: &Argument,
     scope: &mut ScopeAtPosition<'_>,
 ) -> TokenStream {
     let output_rank = output.ty.rank();
-    let (on_device, native): (Vec<_>, Vec<_>) =
-        inputs.iter().partition(|arg| arg.ty.is_on_device());
-    let terms: Vec<TokenStream> = on_device
-        .into_iter()
-        .chain(native)
+    let terms: Vec<TokenStream> = inputs
+        .iter()
         .map(|arg| {
             let term = scope.arg(arg);
             if arg.ty.is_on_device() {
@@ -26,7 +24,16 @@ pub(crate) fn sum_terms(
             }
         })
         .collect();
-    quote! { #(#terms)+* }
+    let leading_scalars = inputs
+        .iter()
+        .position(|arg| arg.ty.is_on_device())
+        .unwrap_or(0);
+    match terms.split_at(leading_scalars) {
+        ([], terms) => quote! { #(#terms)+* },
+        ([scalar], [first, rest @ ..]) => quote! { #first + #scalar #(+ #rest)* },
+        (scalars, [first, rest @ ..]) => quote! { #first + (#(#scalars)+*) #(+ #rest)* },
+        (scalars, []) => quote! { #(#scalars)+* },
+    }
 }
 
 impl NodeCodegen for onnx_ir::node::sum::SumNode {
@@ -101,8 +108,27 @@ mod tests {
         let code = codegen_forward_default(&node);
         assert_snapshot!(code, @r"
         pub fn forward(&self, s: f32, c: Tensor<1>, a: Tensor<3>, b: Tensor<1>) -> Tensor<3> {
-            let output = (c).unsqueeze_dims(&[0isize, 1isize]) + a
-                + (b).unsqueeze_dims(&[0isize, 1isize]) + s;
+            let output = (c).unsqueeze_dims(&[0isize, 1isize]) + s + a
+                + (b).unsqueeze_dims(&[0isize, 1isize]);
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_sum_keeps_input_order_around_scalars() {
+        let node = SumNodeBuilder::new("sum4")
+            .input_scalar("s", DType::F32)
+            .input_scalar("t", DType::F32)
+            .input_tensor("a", 1, DType::F32)
+            .input_scalar("u", DType::F32)
+            .input_tensor("b", 1, DType::F32)
+            .output_tensor("output", 1, DType::F32)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, s: f32, t: f32, a: Tensor<1>, u: f32, b: Tensor<1>) -> Tensor<1> {
+            let output = a + (s + t) + u + b;
             output
         }
         ");
