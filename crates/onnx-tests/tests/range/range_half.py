@@ -12,6 +12,8 @@
 # Range in half precision: float16 with every bound at runtime, and bfloat16
 # with a runtime limit and constant start/delta (lifted as static).
 
+from pathlib import Path
+
 import ml_dtypes
 import numpy as np
 import onnx
@@ -44,7 +46,7 @@ def main():
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 11)])
     onnx.checker.check_model(model)
-    onnx.save(model, "range_half.onnx")
+    onnx.save(model, Path(__file__).with_name("range_half.onnx"))
 
     feeds = {
         "start": np.array(1.0, dtype=np.float16),
