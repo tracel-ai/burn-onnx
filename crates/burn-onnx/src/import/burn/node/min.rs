@@ -10,9 +10,19 @@ impl NodeCodegen for onnx_ir::node::min::MinNode {
     }
 
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
-        let lhs_arg = self.inputs.first().unwrap();
-        let rhs_arg = self.inputs.get(1).unwrap();
         let output = arg_to_ident(self.outputs.first().unwrap());
+        let (lhs_arg, rhs_arg) = match self.inputs.as_slice() {
+            [input] => {
+                let input = scope.arg(input);
+                return quote! { let #output = #input; };
+            }
+            [lhs, rhs] => (lhs, rhs),
+            inputs => {
+                let function =
+                    broadcast_helpers::fold_on_device(inputs, scope, quote! { min_pair }, "Min");
+                return quote! { let #output = #function; };
+            }
+        };
 
         let lhs = scope.arg(lhs_arg);
         let rhs = scope.arg(rhs_arg);
@@ -82,6 +92,39 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, a: Tensor<2>, b: Tensor<3>) -> Tensor<3> {
             let output = (a).unsqueeze_dims(&[0isize]).min_pair(b);
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_single_input() {
+        let node = MinNodeBuilder::new("min1")
+            .input_tensor("a", 2, DType::F32)
+            .output_tensor("output", 2, DType::F32)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, a: Tensor<2>) -> Tensor<2> {
+            let output = a;
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_three_inputs_broadcast() {
+        let node = MinNodeBuilder::new("min1")
+            .input_tensor("a", 1, DType::F32)
+            .input_tensor("b", 3, DType::F32)
+            .input_tensor("c", 2, DType::F32)
+            .output_tensor("output", 3, DType::F32)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, a: Tensor<1>, b: Tensor<3>, c: Tensor<2>) -> Tensor<3> {
+            let output = (a)
+                .unsqueeze_dims(&[0isize, 1isize])
+                .min_pair(b)
+                .min_pair((c).unsqueeze_dims(&[0isize]));
             output
         }
         ");

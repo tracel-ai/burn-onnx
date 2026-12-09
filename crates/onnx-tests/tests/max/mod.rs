@@ -6,7 +6,8 @@ include_models!(
     max_scalar,
     max_shape,
     max_shape_broadcast,
-    max_shape_tensor
+    max_shape_tensor,
+    max_variadic
 );
 
 #[cfg(test)]
@@ -149,5 +150,30 @@ mod tests {
 
         assert_eq!(lhs_bc, [3i64, 30, 4, 5]);
         assert_eq!(rhs_bc, [3i64, 30, 4, 5]);
+    }
+
+    #[test]
+    fn max_variadic() {
+        let device = Default::default();
+        let model = max_variadic::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/max_variadic.bpk"),
+            &device,
+        );
+
+        let a = Tensor::<1>::from_floats([1.0, 5.0, -2.0], &device);
+        let b = Tensor::<2>::from_floats([[0.0, 6.0, -3.0], [2.0, 4.0, -1.0]], &device);
+        let c = Tensor::<3>::from_floats([[[3.0, 0.0, -2.5]], [[-1.0, 7.0, 0.5]]], &device);
+
+        let (one, three) = model.forward(a, b, c);
+
+        one.to_data()
+            .assert_eq(&TensorData::from([1.0f32, 5.0, -2.0]), true);
+        three.to_data().assert_eq(
+            &TensorData::from([
+                [[3.0f32, 6.0, -2.0], [3.0, 5.0, -1.0]],
+                [[1.0, 7.0, 0.5], [2.0, 7.0, 0.5]],
+            ]),
+            true,
+        );
     }
 }

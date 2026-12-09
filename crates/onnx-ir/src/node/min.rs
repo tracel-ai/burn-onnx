@@ -2,7 +2,7 @@
 //!
 //! **ONNX Spec**: Opset 1+
 //!
-//! The Min operation computes element-wise minimum of two or more tensors.
+//! The Min operation computes element-wise minimum of one or more tensors.
 //! Supports standard ONNX broadcasting semantics.
 
 use onnx_ir_derive::NodeBuilder;
@@ -31,7 +31,7 @@ impl NodeProcessor for MinProcessor {
         NodeSpec {
             min_opset: 1,
             max_opset: None,
-            inputs: InputSpec::Exact(2),
+            inputs: InputSpec::AtLeast(1),
             outputs: OutputSpec::Exact(1),
         }
     }
@@ -42,7 +42,6 @@ impl NodeProcessor for MinProcessor {
         _opset: usize,
         _output_preferences: &OutputPreferences,
     ) -> Result<(), ProcessError> {
-        // TODO: Min supports variadic inputs (2+ inputs) per ONNX spec, not just 2
         same_as_input_broadcast(node);
         Ok(())
     }
