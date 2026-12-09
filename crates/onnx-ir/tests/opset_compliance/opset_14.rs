@@ -40,8 +40,8 @@ fn batch_normalization(graph: &OnnxGraph) {
       Config:
         Static(
             BatchNormStaticConfig {
-                epsilon: 0.0,
-                momentum: 0.0,
+                epsilon: 9.999999747378752e-6,
+                momentum: 0.8999999761581421,
             },
         )
     "#);
