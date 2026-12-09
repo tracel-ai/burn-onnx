@@ -597,6 +597,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/range/range_runtime.onnx")
         .input("tests/range/range_static.onnx")
         .input("tests/recip/recip.onnx")
+        .input("tests/reduce/reduce_empty_set.onnx")
         .input("tests/reduce/reduce_l1.onnx")
         .input("tests/reduce/reduce_l2.onnx")
         .input("tests/reduce/reduce_log_sum.onnx")
