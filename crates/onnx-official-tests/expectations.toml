@@ -3996,8 +3996,7 @@ status = "skip-compile"
 reason = "no method named `ceil` found for struct `bf16` in the current scope: method not found in `bf16`"
 
 [test_range_float16_type_positive_delta]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found floating-point number"
+status = "pass"
 
 [test_range_float16_type_positive_delta_expanded]
 status = "skip-compile"
