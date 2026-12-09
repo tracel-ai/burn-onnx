@@ -371,6 +371,10 @@ impl ProcessorRegistry {
             Box::new(crate::node::layer_norm::LayerNormProcessor),
         );
         registry.register(
+            NodeType::RMSNormalization,
+            Box::new(crate::node::rms_norm::RmsNormProcessor),
+        );
+        registry.register(
             NodeType::GroupNormalization,
             Box::new(crate::node::group_norm::GroupNormProcessor),
         );

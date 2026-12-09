@@ -643,6 +643,8 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/resize/resize_options.onnx")
         .input("tests/resize/resize_with_sizes.onnx")
         .input("tests/resize/resize_with_sizes_tensor.onnx")
+        .input("tests/rms_norm/rms_norm.onnx")
+        .input("tests/rms_norm/rms_norm_f16_axis.onnx")
         .input("tests/rnn/rnn.onnx")
         .input("tests/rnn/rnn_bidirectional.onnx")
         .input("tests/rnn/rnn_reverse.onnx")

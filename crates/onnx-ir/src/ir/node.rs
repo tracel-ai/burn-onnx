@@ -371,6 +371,7 @@ define_node_enum! {
     GroupNormalization => group_norm::GroupNormalizationNode,
     MeanVarianceNormalization => mean_variance_normalization::MeanVarianceNormalizationNode,
     LpNormalization => lp_normalization::LpNormalizationNode,
+    RMSNormalization => rms_norm::RmsNormalizationNode,
 
     // DROPOUT & REGULARIZATION
     Dropout => dropout::DropoutNode,
@@ -454,7 +455,6 @@ define_node_enum! {
     QLinearConv => quantized_conv::QLinearConvNode,
     QLinearMatMul => qlinear_matmul::QLinearMatMulNode,
     QuantizeLinear => quantize_linear::QuantizeLinearNode,
-    RMSNormalization => unsupported::RMSNormalizationNode,
     Rnn => rnn::RnnNode,
     RegexFullMatch => unsupported::RegexFullMatchNode,
     ReverseSequence => unsupported::ReverseSequenceNode,
