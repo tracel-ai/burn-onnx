@@ -27,7 +27,8 @@ include_models!(
     slice_min_sentinel,
     slice_reverse_dynamic,
     slice_reverse_steps,
-    slice_shape_reverse
+    slice_shape_reverse,
+    slice_one_runtime_bound
 );
 
 #[cfg(test)]
@@ -732,5 +733,33 @@ mod tests {
         assert_eq!(reversed, [7i64, 6, 5, 4, 3, 2]);
         // shape[5::-2] -> entries 5, 3, 1
         assert_eq!(strided, [7i64, 5, 3]);
+    }
+
+    #[test]
+    fn slice_one_runtime_bound() {
+        // Only one of `starts` / `ends` is a runtime value, and the sliced axis
+        // is the last one. Negative starts with an i64::MAX end must keep the
+        // last element.
+        let device = Default::default();
+        let model = slice_one_runtime_bound::Model::default();
+
+        let x = Tensor::<1, burn::tensor::Int>::arange(0..12, &device)
+            .float()
+            .reshape([1, 2, 6]);
+        let start = Tensor::<1, burn::tensor::Int>::from_ints([-2i64], &device);
+        let end = Tensor::<1, burn::tensor::Int>::from_ints([-1i64], &device);
+
+        let (shape_tail, tensor_tail, tensor_head) = model.forward(x, start, end);
+
+        shape_tail
+            .to_data()
+            .assert_eq(&TensorData::from([[[3f32, 4., 5.], [9., 10., 11.]]]), true);
+        tensor_tail
+            .to_data()
+            .assert_eq(&TensorData::from([[[4f32, 5.], [10., 11.]]]), true);
+        tensor_head.to_data().assert_eq(
+            &TensorData::from([[[1f32, 2., 3., 4.], [7., 8., 9., 10.]]]),
+            true,
+        );
     }
 }
