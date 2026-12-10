@@ -1,6 +1,6 @@
 use super::prelude::*;
 use crate::burn::TensorKind;
-use onnx_ir::ir::DType;
+use crate::burn::argument_helpers::cast_native_scalar;
 
 /// NodeCodegen for CastLike.
 ///
@@ -29,34 +29,9 @@ impl NodeCodegen for onnx_ir::cast_like::CastLikeNode {
                 let input = arg_to_ident(input_arg);
                 let output = arg_to_ident(output_arg);
 
-                // Check if the cast is a no-op within the same dtype "family"
-                let is_noop = input_dtype == &self.config.to
-                    || (input_dtype.is_float()
-                        && self.config.to.is_float()
-                        && input_dtype != &DType::F64
-                        && self.config.to != DType::F64)
-                    || ((input_dtype.is_int() || input_dtype.is_uint())
-                        && (self.config.to.is_int() || self.config.to.is_uint()));
-
-                if is_noop {
-                    quote! {
-                        let #output = #input;
-                    }
-                } else {
-                    let ty = match self.config.to {
-                        DType::F32 | DType::F16 => quote! { f32 },
-                        DType::F64 => quote! { f64 },
-                        DType::I32 => quote! { i32 },
-                        DType::I64 => quote! { i64 },
-                        DType::U16 => quote! { u16 },
-                        DType::I8 => quote! { i8 },
-                        DType::U8 => quote! { u8 },
-                        DType::Bool(_) => quote! { bool },
-                        _ => panic!("Unsupported DType for CastLike: {:?}", self.config.to),
-                    };
-                    quote! {
-                        let #output = #input as #ty;
-                    }
+                let value = cast_native_scalar(quote! { #input }, input_dtype, &self.config.to);
+                quote! {
+                    let #output = #value;
                 }
             }
 

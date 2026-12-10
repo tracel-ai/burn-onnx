@@ -4009,33 +4009,28 @@ status = "skip-codegen"
 reason = "Node 'quantizelinear1' (QuantizeLinear): QuantizeLinear: output dtype F32 is not supported yet"
 
 [test_range_bfloat16_type_positive_delta]
-status = "skip-compile"
-reason = "mismatched types: expected `bf16`, found floating-point number"
+status = "pass"
 
 [test_range_bfloat16_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "no method named `ceil` found for struct `bf16` in the current scope: method not found in `bf16`"
+status = "pass"
 
 [test_range_float16_type_positive_delta]
 status = "pass"
 
 [test_range_float16_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "no method named `ceil` found for struct `half::f16` in the current scope: method not found in `half::f16`"
+status = "pass"
 
 [test_range_float_type_positive_delta]
 status = "pass"
 
 [test_range_float_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<_>`, found `f32`"
+status = "pass"
 
 [test_range_int32_type_negative_delta]
 status = "pass"
 
 [test_range_int32_type_negative_delta_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<_>`, found `f32`"
+status = "pass"
 
 [test_reciprocal]
 status = "pass"

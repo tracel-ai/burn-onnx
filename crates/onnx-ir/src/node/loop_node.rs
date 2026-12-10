@@ -19,37 +19,21 @@ use crate::processor::{
     get_onnx_input_count,
 };
 
-/// Helper function to transform type for scan output concatenation
-/// Per ONNX Loop spec, scan outputs are concatenated along axis 0:
-/// - Scalars (rank 0): unsqueezed to [1], then concatenated → [N, 1] (rank 2)
-/// - Tensors (rank K): concatenated along axis 0 → [N*D0, D1, ...] (rank K, same rank)
-fn add_concat_dimension(ty: ArgType) -> ArgType {
-    use crate::ir::TensorType;
-
-    match ty {
-        // Scalar (rank 0) → unsqueeze to [1] → concat → [N, 1] (rank 2)
-        ArgType::ScalarTensor(dtype) | ArgType::ScalarNative(dtype) => {
-            ArgType::Tensor(TensorType {
-                dtype,
-                rank: 2, // ONNX unsqueezes scalars before concat, resulting in rank 2
-                static_shape: None,
-            })
-        }
-        // Tensors: concatenated along axis 0 (same rank, first dim changes)
-        ArgType::Tensor(mut tensor_type) => {
-            // Clear static shape since num_iterations affects first dimension
-            tensor_type.static_shape = None;
-            ArgType::Tensor(tensor_type)
-        }
-        ArgType::Shape(_) => {
-            // Shapes become rank-1 tensors when concatenated
-            ArgType::Tensor(TensorType {
-                dtype: DType::I64,
-                rank: 1,
-                static_shape: None,
-            })
-        }
-    }
+/// Type of a Loop scan output, given the type of the body output it collects.
+///
+/// The values of all iterations are stacked along a new axis 0: a scalar gives `[N]` and a
+/// tensor `[D0, D1, ...]` gives `[N, D0, D1, ...]`.
+fn scan_output_type(ty: &ArgType) -> ArgType {
+    let rank = match ty {
+        ArgType::ScalarTensor(_) | ArgType::ScalarNative(_) => 1,
+        ArgType::Tensor(tensor) => tensor.rank + 1,
+        ArgType::Shape(_) => 2,
+    };
+    ArgType::Tensor(crate::ir::TensorType {
+        dtype: ty.elem_type(),
+        rank,
+        static_shape: None,
+    })
 }
 
 /// Configuration for Loop operation
@@ -237,7 +221,7 @@ impl NodeProcessor for LoopProcessor {
         // Create outputs based on body outputs (excluding cond_out)
         // Per ONNX spec:
         // - Loop-carried dependencies: final value matches body output type
-        // - Scan outputs: concatenated along axis 0, adding a new dimension
+        // - Scan outputs: stacked along a new axis 0
         //
         // Body outputs: [cond_out, v_out_1, ..., v_out_N, scan_out_1, ..., scan_out_K]
         // Loop outputs: [v_final_1, ..., v_final_N, scan_1, ..., scan_K]
@@ -247,9 +231,9 @@ impl NodeProcessor for LoopProcessor {
             for (i, body_output) in body_outputs.iter().skip(1).enumerate() {
                 let mut output = body_output.clone();
 
-                // Scan outputs get concatenated, adding a dimension at axis 0
+                // Scan outputs get stacked, adding a dimension at axis 0
                 if i >= num_loop_carried_outputs {
-                    output.ty = add_concat_dimension(output.ty);
+                    output.ty = scan_output_type(&output.ty);
                 }
 
                 node.outputs.push(output);
@@ -260,9 +244,9 @@ impl NodeProcessor for LoopProcessor {
                 if i < node.outputs.len() {
                     let mut ty = body_output.ty.clone();
 
-                    // Scan outputs get concatenated, adding a dimension at axis 0
+                    // Scan outputs get stacked, adding a dimension at axis 0
                     if i >= num_loop_carried_outputs {
-                        ty = add_concat_dimension(ty);
+                        ty = scan_output_type(&ty);
                     }
 
                     node.outputs[i].ty = ty;
@@ -437,6 +421,24 @@ mod tests {
 
         // Loop should have 1 output (v_final)
         assert_eq!(node.outputs.len(), 1);
+    }
+
+    #[test]
+    fn test_scan_output_adds_iteration_axis() {
+        let tensor = ArgType::Tensor(crate::ir::TensorType {
+            dtype: DType::F32,
+            rank: 2,
+            static_shape: Some(vec![Some(2), Some(3)]),
+        });
+        for (body_output, dtype, rank) in [
+            (ArgType::ScalarNative(DType::F16), DType::F16, 1),
+            (ArgType::ScalarTensor(DType::I64), DType::I64, 1),
+            (tensor, DType::F32, 3),
+        ] {
+            let ty = scan_output_type(&body_output);
+            assert!(matches!(ty, ArgType::Tensor(_)));
+            assert_eq!((ty.elem_type(), ty.rank()), (dtype, rank));
+        }
     }
 
     #[test]
