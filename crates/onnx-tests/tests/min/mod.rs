@@ -1,6 +1,6 @@
 // Import the shared macro
 use crate::include_models;
-include_models!(min, min_broadcast);
+include_models!(min, min_broadcast, min_variadic);
 
 #[cfg(test)]
 mod tests {
@@ -71,5 +71,30 @@ mod tests {
         // Both directions should produce the same result (min is commutative)
         result1.to_data().assert_eq(&expected, true);
         result2.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn min_variadic() {
+        let device = Default::default();
+        let model = min_variadic::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/min_variadic.bpk"),
+            &device,
+        );
+
+        let a = Tensor::<1>::from_floats([1.0, 5.0, -2.0], &device);
+        let b = Tensor::<2>::from_floats([[0.0, 6.0, -3.0], [2.0, 4.0, -1.0]], &device);
+        let c = Tensor::<3>::from_floats([[[3.0, 0.0, -2.5]], [[-1.0, 7.0, 0.5]]], &device);
+
+        let (one, three) = model.forward(a, b, c);
+
+        one.to_data()
+            .assert_eq(&TensorData::from([1.0f32, 5.0, -2.0]), true);
+        three.to_data().assert_eq(
+            &TensorData::from([
+                [[0.0f32, 0.0, -3.0], [1.0, 0.0, -2.5]],
+                [[-1.0, 5.0, -3.0], [-1.0, 4.0, -2.0]],
+            ]),
+            true,
+        );
     }
 }

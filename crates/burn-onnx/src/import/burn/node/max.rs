@@ -10,9 +10,20 @@ impl NodeCodegen for onnx_ir::node::max::MaxNode {
     }
 
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
-        let lhs_arg = self.inputs.first().unwrap();
-        let rhs_arg = self.inputs.get(1).unwrap();
         let output = arg_to_ident(self.outputs.first().unwrap());
+        let (lhs_arg, rhs_arg) = match self.inputs.as_slice() {
+            [input] => {
+                let input = scope.arg(input);
+                return quote! { let #output = #input; };
+            }
+            [lhs, rhs] => (lhs, rhs),
+            inputs => {
+                let node = format!("Max node '{}'", self.name);
+                let function =
+                    broadcast_helpers::fold_on_device(inputs, scope, quote! { max_pair }, &node);
+                return quote! { let #output = #function; };
+            }
+        };
 
         let lhs = scope.arg(lhs_arg);
         let rhs = scope.arg(rhs_arg);
@@ -521,5 +532,64 @@ mod tests {
             output
         }
         ");
+    }
+
+    #[test]
+    fn test_single_input() {
+        let node = MaxNodeBuilder::new("max1")
+            .input_tensor("a", 2, DType::F32)
+            .output_tensor("output", 2, DType::F32)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, a: Tensor<2>) -> Tensor<2> {
+            let output = a;
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_three_inputs_broadcast() {
+        let node = MaxNodeBuilder::new("max1")
+            .input_tensor("a", 1, DType::F32)
+            .input_tensor("b", 3, DType::F32)
+            .input_tensor("c", 2, DType::F32)
+            .output_tensor("output", 3, DType::F32)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, a: Tensor<1>, b: Tensor<3>, c: Tensor<2>) -> Tensor<3> {
+            let output = (a)
+                .unsqueeze_dims(&[0isize, 1isize])
+                .max_pair(b)
+                .max_pair((c).unsqueeze_dims(&[0isize]));
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_three_inputs_host_operand_emits_compile_error() {
+        let node = MaxNodeBuilder::new("max1")
+            .input_tensor("a", 1, DType::I64)
+            .input_shape("b", 2)
+            .input_tensor("c", 1, DType::I64)
+            .output_tensor("output", 1, DType::I64)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r#"
+        pub fn forward(
+            &self,
+            a: Tensor<1, Int>,
+            b: [i64; 2],
+            c: Tensor<1, Int>,
+        ) -> Tensor<1, Int> {
+            let output = {
+                compile_error!(
+                    "Max node 'max1': only tensor inputs are supported with 3 inputs, got Shape(2) for 'b'"
+                );
+                unreachable!()
+            };
+            output
+        }
+        "#);
     }
 }

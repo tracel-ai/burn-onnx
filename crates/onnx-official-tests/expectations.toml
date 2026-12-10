@@ -3368,8 +3368,7 @@ status = "pass"
 status = "pass"
 
 [test_max_example]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 3"
+status = "pass"
 
 [test_max_float16]
 status = "pass"
@@ -3393,8 +3392,7 @@ status = "pass"
 status = "pass"
 
 [test_max_one_input]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 1"
+status = "pass"
 
 [test_max_two_inputs]
 status = "pass"
@@ -3490,8 +3488,7 @@ status = "pass"
 status = "pass"
 
 [test_min_example]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 3"
+status = "pass"
 
 [test_min_float16]
 status = "pass"
@@ -3515,8 +3512,7 @@ status = "pass"
 status = "pass"
 
 [test_min_one_input]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 1"
+status = "pass"
 
 [test_min_two_inputs]
 status = "pass"
