@@ -323,6 +323,7 @@ impl_node_codegen_dispatch! {
     InstanceNormalization,
     MeanVarianceNormalization,
     LpNormalization,
+    RMSNormalization,
 
     // Other ops
     Cast,

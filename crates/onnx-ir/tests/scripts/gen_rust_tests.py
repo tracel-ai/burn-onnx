@@ -155,6 +155,7 @@ MIN_OPSET = {
     "GroupNormalization": 18,
     "LpNormalization": 1,
     "MeanVarianceNormalization": 9,
+    "RMSNormalization": 23,
     "LRN": 1,
     # Utility
     "Dropout": 1,

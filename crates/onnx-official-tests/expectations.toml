@@ -4656,134 +4656,115 @@ status = "skip-codegen"
 reason = "Unsupported ONNX operation(s): ReverseSequence (node 'reversesequence1')"
 
 [test_rms_normalization_2d_axis0]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis0_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis1_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis_negative_1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis_negative_1_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis_negative_2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis_negative_2_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis0_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis0_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis1_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis1_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis2_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis2_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_1_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_1_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_2_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_2_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_3_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_3_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis0]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis0_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis1_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis2_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis3]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis3_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_1_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_2_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_3]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_3_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_4]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_4_expanded]
 status = "pass"
 
 [test_rms_normalization_default_axis]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_default_axis_expanded]
 status = "pass"

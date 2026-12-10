@@ -75,11 +75,11 @@ fn cast_like(graph: &OnnxGraph) {
 fn constant(graph: &OnnxGraph) {
     let node = find_graph_output_node(graph, "constant");
     insta::assert_snapshot!(format!("{node}"), @r#"
-    Constant "constant13"
+    Constant "constant14"
       Inputs:
-        _: F32[2, 3] [static(12)]
+        _: F32[2, 3] [static(13)]
       Outputs:
-        constant13_out1: F32[2, 3] [constant]
+        constant14_out1: F32[2, 3] [constant]
     "#);
 }
 
@@ -181,106 +181,6 @@ fn if_op(graph: &OnnxGraph) {
                 nodes: [
                     Constant(
                         ConstantNode {
-                            name: "constant21",
-                            inputs: [
-                                Argument {
-                                    name: "",
-                                    ty: Tensor(
-                                        TensorType {
-                                            dtype: F32,
-                                            rank: 2,
-                                            static_shape: Some(
-                                                [
-                                                    Some(
-                                                        2,
-                                                    ),
-                                                    Some(
-                                                        3,
-                                                    ),
-                                                ],
-                                            ),
-                                        },
-                                    ),
-                                    value_source: Static(
-                                        0,
-                                    ),
-                                },
-                            ],
-                            outputs: [
-                                Argument {
-                                    name: "constant21_out1",
-                                    ty: Tensor(
-                                        TensorType {
-                                            dtype: F32,
-                                            rank: 2,
-                                            static_shape: Some(
-                                                [
-                                                    Some(
-                                                        2,
-                                                    ),
-                                                    Some(
-                                                        3,
-                                                    ),
-                                                ],
-                                            ),
-                                        },
-                                    ),
-                                    value_source: Constant,
-                                },
-                            ],
-                        },
-                    ),
-                ],
-                inputs: [],
-                outputs: [
-                    Argument {
-                        name: "constant21_out1",
-                        ty: Tensor(
-                            TensorType {
-                                dtype: F32,
-                                rank: 2,
-                                static_shape: Some(
-                                    [
-                                        Some(
-                                            2,
-                                        ),
-                                        Some(
-                                            3,
-                                        ),
-                                    ],
-                                ),
-                            },
-                        ),
-                        value_source: Constant,
-                    },
-                ],
-                value_store: Some(
-                    ValueStore {
-                        tensor_store: TensorStore {
-                            data: {
-                                0: TensorDataRef {
-                                    shape: [
-                                        2,
-                                        3,
-                                    ],
-                                    dtype: F32,
-                                    source: Embedded(
-                                        b"\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?",
-                                    ),
-                                },
-                            },
-                            next_id: 1,
-                        },
-                        constant_map: {
-                            "constant21_out1": 0,
-                        },
-                    },
-                ),
-            },
-            else_branch: OnnxGraph {
-                nodes: [
-                    Constant(
-                        ConstantNode {
                             name: "constant22",
                             inputs: [
                                 Argument {
@@ -365,7 +265,7 @@ fn if_op(graph: &OnnxGraph) {
                                     ],
                                     dtype: F32,
                                     source: Embedded(
-                                        b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+                                        b"\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?",
                                     ),
                                 },
                             },
@@ -373,6 +273,106 @@ fn if_op(graph: &OnnxGraph) {
                         },
                         constant_map: {
                             "constant22_out1": 0,
+                        },
+                    },
+                ),
+            },
+            else_branch: OnnxGraph {
+                nodes: [
+                    Constant(
+                        ConstantNode {
+                            name: "constant23",
+                            inputs: [
+                                Argument {
+                                    name: "",
+                                    ty: Tensor(
+                                        TensorType {
+                                            dtype: F32,
+                                            rank: 2,
+                                            static_shape: Some(
+                                                [
+                                                    Some(
+                                                        2,
+                                                    ),
+                                                    Some(
+                                                        3,
+                                                    ),
+                                                ],
+                                            ),
+                                        },
+                                    ),
+                                    value_source: Static(
+                                        0,
+                                    ),
+                                },
+                            ],
+                            outputs: [
+                                Argument {
+                                    name: "constant23_out1",
+                                    ty: Tensor(
+                                        TensorType {
+                                            dtype: F32,
+                                            rank: 2,
+                                            static_shape: Some(
+                                                [
+                                                    Some(
+                                                        2,
+                                                    ),
+                                                    Some(
+                                                        3,
+                                                    ),
+                                                ],
+                                            ),
+                                        },
+                                    ),
+                                    value_source: Constant,
+                                },
+                            ],
+                        },
+                    ),
+                ],
+                inputs: [],
+                outputs: [
+                    Argument {
+                        name: "constant23_out1",
+                        ty: Tensor(
+                            TensorType {
+                                dtype: F32,
+                                rank: 2,
+                                static_shape: Some(
+                                    [
+                                        Some(
+                                            2,
+                                        ),
+                                        Some(
+                                            3,
+                                        ),
+                                    ],
+                                ),
+                            },
+                        ),
+                        value_source: Constant,
+                    },
+                ],
+                value_store: Some(
+                    ValueStore {
+                        tensor_store: TensorStore {
+                            data: {
+                                0: TensorDataRef {
+                                    shape: [
+                                        2,
+                                        3,
+                                    ],
+                                    dtype: F32,
+                                    source: Embedded(
+                                        b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+                                    ),
+                                },
+                            },
+                            next_id: 1,
+                        },
+                        constant_map: {
+                            "constant23_out1": 0,
                         },
                     },
                 ),
@@ -607,13 +607,32 @@ fn quantize_linear(graph: &OnnxGraph) {
 }
 
 #[rstest]
+fn rms_normalization(graph: &OnnxGraph) {
+    let node = find_node(graph, "rmsnormalization");
+    insta::assert_snapshot!(format!("{node}"), @r#"
+    RmsNormalization "rmsnormalization1"
+      Inputs:
+        rmsnormalization_input: F32[2, 3, 4]
+        constant10_out1: F32[4] [constant]
+      Outputs:
+        rmsnormalization1_out1: F32[2, 3, 4]
+      Config:
+        RmsNormConfig {
+            axis: -1,
+            epsilon: 1e-5,
+            stash_type: F32,
+        }
+    "#);
+}
+
+#[rstest]
 fn reshape(graph: &OnnxGraph) {
     let node = find_node(graph, "reshape");
     insta::assert_snapshot!(format!("{node}"), @r#"
     Reshape "reshape1"
       Inputs:
         reshape_input: F32[2, 3, 4]
-        _: I64[2] [static(9)]
+        _: I64[2] [static(10)]
       Outputs:
         reshape1_out1: F32[6, 4]
       Config:
@@ -833,7 +852,7 @@ fn squeeze(graph: &OnnxGraph) {
     Squeeze "squeeze1"
       Inputs:
         squeeze_input: F32[1, 3, 1, 4]
-        _: I64[2] [static(10)]
+        _: I64[2] [static(11)]
       Outputs:
         squeeze1_out1: F32[3, 4]
       Config:
@@ -877,7 +896,7 @@ fn unsqueeze(graph: &OnnxGraph) {
     Unsqueeze "unsqueeze1"
       Inputs:
         unsqueeze_input: F32[3, 4]
-        _: I64[2] [static(11)]
+        _: I64[2] [static(12)]
       Outputs:
         unsqueeze1_out1: F32[1, 3, 4, 1]
       Config:
