@@ -93,7 +93,10 @@ impl NodeProcessor for CenterCropPadProcessor {
         };
 
         let shape_len = match &node.inputs[1].ty {
-            ArgType::Tensor(t) if t.rank == 1 => t.static_shape.as_ref().and_then(|s| s[0]),
+            ArgType::Tensor(t) if t.rank == 1 => t
+                .static_shape
+                .as_ref()
+                .and_then(|s| s.first().copied().flatten()),
             ArgType::Shape(n) => Some(*n),
             other => {
                 return Err(ProcessError::TypeMismatch {
@@ -118,16 +121,25 @@ impl NodeProcessor for CenterCropPadProcessor {
                 axes.len()
             )));
         }
-        if let Some(neg) = static_values.and_then(|v| v.iter().find(|&&d| d < 0)) {
-            return Err(ProcessError::Custom(format!(
-                "CenterCropPad: 'shape' values must be non-negative, got {neg}"
-            )));
-        }
+        let static_dims = static_values
+            .map(|values| {
+                values
+                    .iter()
+                    .map(|&d| {
+                        usize::try_from(d).map_err(|_| {
+                            ProcessError::Custom(format!(
+                                "CenterCropPad: 'shape' values must be non-negative and fit in usize, got {d}"
+                            ))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
 
         let mut static_shape = input_shape.unwrap_or_else(|| vec![None; rank]);
         static_shape.resize(rank, None);
         for (slot, &axis) in axes.iter().enumerate() {
-            static_shape[axis] = static_values.map(|v| v[slot] as usize);
+            static_shape[axis] = static_dims.as_ref().map(|dims| dims[slot]);
         }
 
         node.outputs[0].ty = ArgType::Tensor(TensorType {

@@ -53,6 +53,17 @@ def build_shared_shape_model():
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
 
 
+def build_dynamic_length_model():
+    """The length of `shape` is unknown, so it stays a tensor. The inputs are
+    named like temporaries of the generated code."""
+    x = helper.make_tensor_value_info("target", TensorProto.FLOAT, [4, 5])
+    shape = helper.make_tensor_value_info("dims", TensorProto.INT64, [None])
+    y = helper.make_tensor_value_info("output", TensorProto.FLOAT, [None, None])
+    node = helper.make_node("CenterCropPad", ["target", "dims"], ["output"], name="ccp")
+    graph = helper.make_graph([node], "center_crop_pad_dynamic_length", [x, shape], [y])
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
+
+
 def main():
     static = build_static_model()
     onnx.checker.check_model(static)
@@ -75,6 +86,12 @@ def main():
     shape = np.array([2, 8], dtype=np.int64)
     out = ReferenceEvaluator(shared).run(None, {"input": x, "shape": shape})
     print("shared shape output:", [o.tolist() for o in out])
+
+    dynamic = build_dynamic_length_model()
+    onnx.checker.check_model(dynamic)
+    onnx.save(dynamic, "center_crop_pad_dynamic_length.onnx")
+    out = ReferenceEvaluator(dynamic).run(None, {"target": x, "dims": shape})[0]
+    print("dynamic length output:", out.tolist())
 
 
 if __name__ == "__main__":

@@ -26,36 +26,46 @@ impl NodeCodegen for onnx_ir::center_crop_pad::CenterCropPadNode {
         let axes = axes.to_tokens();
         let rank = rank.to_tokens();
 
-        let target = match &self.config.shape {
+        // Both inputs are read in one binding, so that no temporary can shadow them.
+        let input = scope.arg(&self.inputs[0]);
+        let bindings = match &self.config.shape {
             CenterCropPadShape::Static(values) => {
                 let values = values.to_tokens();
-                quote! { let target: [i64; #num_axes] = #values; }
+                quote! { let (input, target): (_, [i64; #num_axes]) = (#input, #values); }
             }
             CenterCropPadShape::Runtime(runtime_ref) => {
                 let shape_arg = &self.inputs[runtime_ref.input_index];
                 let shape = scope.arg(shape_arg);
                 match &shape_arg.ty {
-                    ArgType::Shape(_) => quote! { let target: [i64; #num_axes] = #shape; },
+                    ArgType::Shape(_) => quote! {
+                        let (input, target): (_, [i64; #num_axes]) = (#input, #shape);
+                    },
                     _ => {
                         let to_vec = crate::burn::codegen::tensor_to_i64_vec(&shape);
-                        quote! { let target: alloc::vec::Vec<i64> = #to_vec; }
+                        quote! {
+                            let (input, target) = (#input, #to_vec);
+                            assert_eq!(
+                                target.len(),
+                                #num_axes,
+                                "CenterCropPad: 'shape' must have one value per axis"
+                            );
+                        }
                     }
                 }
             }
         };
 
-        let input = scope.arg(&self.inputs[0]);
-
         // Crop windows start at floor((in - out) / 2); padding puts the odd
         // element on the end side, as the spec requires.
         quote! {
             let #output = {
-                #target
-                let dims = #input.dims();
+                #bindings
+                let dims = input.dims();
                 let mut ranges = dims.map(|d| 0..d);
                 let mut pads = [(0usize, 0usize); #rank];
                 for (&axis, &size) in #axes.iter().zip(target.iter()) {
-                    let size = size as usize;
+                    let size = usize::try_from(size)
+                        .expect("CenterCropPad: 'shape' values must be non-negative");
                     let dim = dims[axis];
                     if dim >= size {
                         let start = (dim - size) / 2;
@@ -65,7 +75,7 @@ impl NodeCodegen for onnx_ir::center_crop_pad::CenterCropPadNode {
                         pads[axis] = (diff / 2, diff - diff / 2);
                     }
                 }
-                #input.slice(ranges).pad(pads, burn::tensor::ops::PadMode::Constant(0.0))
+                input.slice(ranges).pad(pads, burn::tensor::ops::PadMode::Constant(0.0))
             };
         }
     }
@@ -91,15 +101,16 @@ mod tests {
             .config(config)
             .build();
         let code = codegen_forward_default(&node);
-        assert_snapshot!(code, @r"
+        assert_snapshot!(code, @r#"
         pub fn forward(&self, input: Tensor<3>, shape: Tensor<1, Int>) -> Tensor<3> {
             let output = {
-                let target: [i64; 3] = [10, 7, 3];
+                let (input, target): (_, [i64; 3]) = (input, [10, 7, 3]);
                 let dims = input.dims();
                 let mut ranges = dims.map(|d| 0..d);
                 let mut pads = [(0usize, 0usize); 3];
                 for (&axis, &size) in [0, 1, 2].iter().zip(target.iter()) {
-                    let size = size as usize;
+                    let size = usize::try_from(size)
+                        .expect("CenterCropPad: 'shape' values must be non-negative");
                     let dim = dims[axis];
                     if dim >= size {
                         let start = (dim - size) / 2;
@@ -113,7 +124,7 @@ mod tests {
             };
             output
         }
-        ");
+        "#);
     }
 
     #[test]
@@ -129,19 +140,22 @@ mod tests {
             .config(config)
             .build();
         let code = codegen_forward_default(&node);
-        assert_snapshot!(code, @r"
+        assert_snapshot!(code, @r#"
         pub fn forward(&self, input: Tensor<3>, shape: Tensor<1, Int>) -> Tensor<3> {
             let output = {
-                let target: alloc::vec::Vec<i64> = shape
-                    .to_data()
-                    .convert::<i64>()
-                    .try_into_vec::<i64>()
-                    .unwrap();
+                let (input, target) = (
+                    input,
+                    shape.to_data().convert::<i64>().try_into_vec::<i64>().unwrap(),
+                );
+                assert_eq!(
+                    target.len(), 2, "CenterCropPad: 'shape' must have one value per axis"
+                );
                 let dims = input.dims();
                 let mut ranges = dims.map(|d| 0..d);
                 let mut pads = [(0usize, 0usize); 3];
                 for (&axis, &size) in [0, 1].iter().zip(target.iter()) {
-                    let size = size as usize;
+                    let size = usize::try_from(size)
+                        .expect("CenterCropPad: 'shape' values must be non-negative");
                     let dim = dims[axis];
                     if dim >= size {
                         let start = (dim - size) / 2;
@@ -155,7 +169,7 @@ mod tests {
             };
             output
         }
-        ");
+        "#);
     }
 
     #[test]
@@ -171,15 +185,16 @@ mod tests {
             .config(config)
             .build();
         let code = codegen_forward_default(&node);
-        assert_snapshot!(code, @r"
+        assert_snapshot!(code, @r#"
         pub fn forward(&self, input: Tensor<2, Int>, shape: [i64; 1]) -> Tensor<2, Int> {
             let output = {
-                let target: [i64; 1] = shape;
+                let (input, target): (_, [i64; 1]) = (input, shape);
                 let dims = input.dims();
                 let mut ranges = dims.map(|d| 0..d);
                 let mut pads = [(0usize, 0usize); 2];
                 for (&axis, &size) in [1].iter().zip(target.iter()) {
-                    let size = size as usize;
+                    let size = usize::try_from(size)
+                        .expect("CenterCropPad: 'shape' values must be non-negative");
                     let dim = dims[axis];
                     if dim >= size {
                         let start = (dim - size) / 2;
@@ -193,6 +208,6 @@ mod tests {
             };
             output
         }
-        ");
+        "#);
     }
 }
