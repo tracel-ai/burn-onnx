@@ -6,6 +6,7 @@ include_models!(
     dft_length,
     dft_complex,
     dft_inverse_length,
+    dft_irfft,
     dft_runtime_axis
 );
 
@@ -362,4 +363,50 @@ fn runtime_axis_does_not_shadow_data() {
         let expected = if i < 10 && i % 2 == 0 { 3. } else { 0. };
         assert!((v - expected).abs() < 1e-4);
     }
+}
+
+/// The graph input is named `re`, like a temporary of the generated code.
+#[test]
+fn irfft_real_output() {
+    use burn::tensor::{DType, Tensor, TensorData, Tolerance};
+    let device = Default::default();
+    let model =
+        dft_irfft::Model::from_file(concat!(env!("OUT_DIR"), "/model/dft_irfft.bpk"), &device);
+    let spectrum = Tensor::<3>::from_data(
+        [[[3.0f32, 0.0], [-1.0, 2.0], [0.5, -1.5], [2.0, 0.0]]],
+        (&device, DType::F32),
+    );
+    let (default_len, padded, truncated) = model.forward(spectrum);
+
+    // Expected values from dft_irfft.py (onnx ReferenceEvaluator).
+    let tolerance = Tolerance::<f32>::absolute(1e-5);
+    default_len.to_data().assert_approx_eq::<f32>(
+        &TensorData::from([[
+            [0.666667f32],
+            [-0.227671],
+            [-0.093696],
+            [0.666667],
+            [1.92703],
+            [0.061004],
+        ]]),
+        tolerance,
+    );
+    padded.to_data().assert_approx_eq::<f32>(
+        &TensorData::from([[
+            [0.666667f32],
+            [0.002759],
+            [-0.355573],
+            [0.159758],
+            [0.038776],
+            [0.771319],
+            [1.506909],
+            [0.291798],
+            [-0.082413],
+        ]]),
+        tolerance,
+    );
+    truncated.to_data().assert_approx_eq::<f32>(
+        &TensorData::from([[[0.375f32], [-0.375], [1.375], [1.625]]]),
+        tolerance,
+    );
 }

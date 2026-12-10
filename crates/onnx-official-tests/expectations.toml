@@ -2071,12 +2071,10 @@ status = "pass"
 status = "pass"
 
 [test_dft_irfft]
-status = "skip-codegen"
-reason = "Node 'dft1' (Dft): DFT: onesided output requires a real input and a forward transform"
+status = "pass"
 
 [test_dft_irfft_opset19]
-status = "skip-codegen"
-reason = "Node 'dft1' (Dft): DFT: onesided output requires a real input and a forward transform"
+status = "pass"
 
 [test_dft_opset19]
 # Expected near-zero bins come out at ~2.2e-5 (f32 Bluestein FFT rounding), above the

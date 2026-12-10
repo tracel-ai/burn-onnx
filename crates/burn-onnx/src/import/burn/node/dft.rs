@@ -42,7 +42,7 @@ impl NodeCodegen for onnx_ir::node::dft::DftNode {
 
         let output = arg_to_ident(output_arg);
 
-        // onnx-ir rejects onesided output for inverse or complex transforms.
+        // With onesided, onnx-ir only lets a real forward or a complex inverse transform through.
         let body = if config.inverse || !config.is_real_input {
             forward_cfft(config, input, &axis, input_rank)
         } else if config.onesided {
@@ -166,10 +166,11 @@ fn forward_rfft_full(
     }
 }
 
-/// Complex or inverse DFT via cfft / ifft, which take the real and imaginary parts
-/// separately.
+/// Complex or inverse DFT via cfft / ifft / irfft, which take the real and imaginary
+/// parts separately.
 ///
 /// ONNX: [..., N, 1] (real) or [..., N, 2] (complex) -> [..., N, 2]
+/// Onesided inverse: [..., K, 2] -> [..., N, 1]
 fn forward_cfft(
     config: &DftConfig,
     input: TokenStream,
@@ -188,10 +189,19 @@ fn forward_cfft(
         }
     } else {
         quote! {
-            let re = #input.clone().narrow(#signal_rank, 0, 1).squeeze_dims::<#signal_rank>(&[#last]);
-            let im = #input.narrow(#signal_rank, 1, 1).squeeze_dims::<#signal_rank>(&[#last]);
+            let (re, im) = (
+                #input.clone().narrow(#signal_rank, 0, 1).squeeze_dims::<#signal_rank>(&[#last]),
+                #input.narrow(#signal_rank, 1, 1).squeeze_dims::<#signal_rank>(&[#last]),
+            );
         }
     };
+
+    if config.inverse && config.onesided {
+        return quote! {
+            #split
+            burn::tensor::signal::irfft(re, im, #axis, #n).unsqueeze_dim::<#out_rank>(#signal_rank)
+        };
+    }
 
     let transform = if config.inverse {
         quote! {
@@ -210,7 +220,8 @@ fn forward_cfft(
     }
 }
 
-/// The `n` argument of rfft/cfft/ifft, which zero-pads or truncates the signal to `dft_length`.
+/// The `n` argument of rfft/cfft/ifft/irfft, which zero-pads or truncates the signal to
+/// `dft_length`.
 fn dft_length_tokens(config: &DftConfig) -> TokenStream {
     match config.dft_length {
         Some(dft_length) => quote! { Some(#dft_length) },
@@ -343,8 +354,10 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: Tensor<3>) -> Tensor<3> {
             let output = {
-                let re = input.clone().narrow(2usize, 0, 1).squeeze_dims::<2usize>(&[2isize]);
-                let im = input.narrow(2usize, 1, 1).squeeze_dims::<2usize>(&[2isize]);
+                let (re, im) = (
+                    input.clone().narrow(2usize, 0, 1).squeeze_dims::<2usize>(&[2isize]),
+                    input.narrow(2usize, 1, 1).squeeze_dims::<2usize>(&[2isize]),
+                );
                 let (re, im) = burn::tensor::signal::cfft(re, im, 1usize, None);
                 Tensor::<2usize>::stack::<3usize>([re, im].to_vec(), 2usize)
             };
@@ -359,8 +372,10 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: Tensor<3>) -> Tensor<3> {
             let output = {
-                let re = input.clone().narrow(2usize, 0, 1).squeeze_dims::<2usize>(&[2isize]);
-                let im = input.narrow(2usize, 1, 1).squeeze_dims::<2usize>(&[2isize]);
+                let (re, im) = (
+                    input.clone().narrow(2usize, 0, 1).squeeze_dims::<2usize>(&[2isize]),
+                    input.narrow(2usize, 1, 1).squeeze_dims::<2usize>(&[2isize]),
+                );
                 let (re, im) = burn::tensor::signal::ifft(re, im, 1usize, None);
                 Tensor::<2usize>::stack::<3usize>([re, im].to_vec(), 2usize)
             };
@@ -391,6 +406,36 @@ mod tests {
                 let im = re.zeros_like();
                 let (re, im) = burn::tensor::signal::ifft(re, im, 1usize, Some(16usize));
                 Tensor::<2usize>::stack::<3usize>([re, im].to_vec(), 2usize)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_dft_irfft_with_dft_length() {
+        let config = DftConfig {
+            inverse: true,
+            onesided: true,
+            axis: DftAxis::Static(1),
+            dft_length: Some(9),
+            is_real_input: false,
+        };
+        let node = DftNodeBuilder::new("dft1")
+            .input_tensor("input", 3, DType::F32)
+            .output_tensor("output", 3, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<3>) -> Tensor<3> {
+            let output = {
+                let (re, im) = (
+                    input.clone().narrow(2usize, 0, 1).squeeze_dims::<2usize>(&[2isize]),
+                    input.narrow(2usize, 1, 1).squeeze_dims::<2usize>(&[2isize]),
+                );
+                burn::tensor::signal::irfft(re, im, 1usize, Some(9usize))
+                    .unsqueeze_dim::<3usize>(2usize)
             };
             output
         }
@@ -488,6 +533,31 @@ mod tests {
     }
 
     #[test]
+    fn test_dft_runtime_axis_irfft() {
+        let node = runtime_axis_node(true, true, false, DType::I64, false);
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<4>, axis: i64) -> Tensor<4> {
+            let output = {
+                let (input, axis) = (
+                    input,
+                    {
+                        let axis = axis;
+                        (if axis < 0 { axis + 4i64 } else { axis }) as usize
+                    },
+                );
+                let (re, im) = (
+                    input.clone().narrow(3usize, 0, 1).squeeze_dims::<3usize>(&[3isize]),
+                    input.narrow(3usize, 1, 1).squeeze_dims::<3usize>(&[3isize]),
+                );
+                burn::tensor::signal::irfft(re, im, axis, None).unsqueeze_dim::<4usize>(3usize)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
     fn test_dft_runtime_axis_inverse_complex_scalar_tensor() {
         let node = runtime_axis_node(false, true, false, DType::I64, true);
         let code = codegen_forward_default(&node);
@@ -501,8 +571,10 @@ mod tests {
                         (if axis < 0 { axis + 4i64 } else { axis }) as usize
                     },
                 );
-                let re = input.clone().narrow(3usize, 0, 1).squeeze_dims::<3usize>(&[3isize]);
-                let im = input.narrow(3usize, 1, 1).squeeze_dims::<3usize>(&[3isize]);
+                let (re, im) = (
+                    input.clone().narrow(3usize, 0, 1).squeeze_dims::<3usize>(&[3isize]),
+                    input.narrow(3usize, 1, 1).squeeze_dims::<3usize>(&[3isize]),
+                );
                 let (re, im) = burn::tensor::signal::ifft(re, im, axis, None);
                 Tensor::<3usize>::stack::<4usize>([re, im].to_vec(), 3usize)
             };
