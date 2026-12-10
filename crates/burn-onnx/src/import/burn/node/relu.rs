@@ -25,8 +25,9 @@ impl NodeCodegen for onnx_ir::relu::ReluNode {
                 _ if dtype.is_float() => quote! { 0.0 },
                 _ => quote! { 0 },
             };
+            // Not `max`, which returns zero for NaN. ONNX propagates it.
             return quote! {
-                let #output = #input.max(#zero);
+                let #output = if #input < #zero { #zero } else { #input };
             };
         }
 
@@ -72,19 +73,19 @@ mod tests {
     fn test_relu_native_scalar() {
         assert_snapshot!(scalar_relu(DType::F32), @r"
         pub fn forward(&self, input: f32) -> f32 {
-            let output = input.max(0.0);
+            let output = if input < 0.0 { 0.0 } else { input };
             output
         }
         ");
         assert_snapshot!(scalar_relu(DType::F16), @r"
         pub fn forward(&self, input: half::f16) -> half::f16 {
-            let output = input.max(half::f16::ZERO);
+            let output = if input < half::f16::ZERO { half::f16::ZERO } else { input };
             output
         }
         ");
         assert_snapshot!(scalar_relu(DType::I32), @r"
         pub fn forward(&self, input: i32) -> i32 {
-            let output = input.max(0);
+            let output = if input < 0 { 0 } else { input };
             output
         }
         ");

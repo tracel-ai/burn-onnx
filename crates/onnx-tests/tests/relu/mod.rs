@@ -45,5 +45,9 @@ mod tests {
             model.forward(-1.5, f16::from_f32(-2.5), -3),
             (0.0, f16::ZERO, 0)
         );
+
+        // NaN propagates, as in ReferenceEvaluator
+        let (a, b, _) = model.forward(f32::NAN, f16::NAN, 0);
+        assert!(a.is_nan() && b.is_nan());
     }
 }

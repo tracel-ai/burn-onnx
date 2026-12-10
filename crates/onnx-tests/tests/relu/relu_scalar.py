@@ -45,6 +45,10 @@ def main():
         }
         print(feeds, "->", session.run(None, feeds))
 
+    feeds["f32"] = np.array(np.nan, dtype=np.float32)
+    feeds["f16"] = np.array(np.nan, dtype=np.float16)
+    print(feeds, "->", session.run(None, feeds))
+
 
 if __name__ == "__main__":
     main()
