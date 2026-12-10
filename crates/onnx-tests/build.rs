@@ -826,6 +826,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/where_op/where_op_scalar_y.onnx")
         .input("tests/where_op/where_scalar_xy.onnx")
         .input("tests/where_op/where_shape_all_shapes.onnx")
+        .input("tests/where_op/where_shape_cond_tensor.onnx")
         .input("tests/where_op/where_shape_scalar_cond.onnx")
         .input("tests/where_op/where_shapes_from_inputs.onnx")
         .input("tests/where_op/where_static_shape.onnx")
