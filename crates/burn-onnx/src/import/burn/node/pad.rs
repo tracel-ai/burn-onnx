@@ -238,12 +238,17 @@ fn constant_value_expr(
             let arg = &inputs[runtime_ref.input_index];
             let value = scope.arg(arg);
             match &arg.ty {
-                ArgType::Tensor(t) if t.rank == 0 => {
+                // ONNX accepts a scalar or a one-element 1-D tensor here. The caller widens
+                // a bool with `u8::from`, so its scalar type cannot be inferred.
+                ArgType::Tensor(t) if t.rank <= 1 && t.dtype.is_bool() => {
+                    quote! { #value.into_scalar::<bool>() }
+                }
+                ArgType::Tensor(t) if t.rank <= 1 => {
                     quote! { #value.into_scalar() }
                 }
                 ArgType::Tensor(t) => {
                     panic!(
-                        "Pad: constant_value must be a scalar tensor (rank 0), got rank {}",
+                        "Pad: constant_value must be a scalar or a one-element 1-D tensor, got rank {}",
                         t.rank
                     )
                 }
@@ -1077,6 +1082,73 @@ mod tests {
                 .pad(
                     [(1usize, 2usize), (0usize, 0usize), (3usize, 4usize), (5usize, 6usize)],
                     burn::tensor::ops::PadMode::Constant(0f32),
+                );
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_pad_bool_runtime_rank1_tensor() {
+        let config = PadConfig {
+            pads: PadInput::Static(vec![(0, 0), (1, 1)]),
+            constant_value: ConstantValueInput::Runtime(RuntimeInputRef {
+                name: "constant_value".to_string(),
+                input_index: 1,
+            }),
+            mode: PadMode::Constant,
+        };
+        let node = PadNodeBuilder::new("pad1")
+            .input_tensor("input", 2, DType::Bool(BoolStore::Native))
+            .input_tensor("constant_value", 1, DType::Bool(BoolStore::Native))
+            .output_tensor("output", 2, DType::Bool(BoolStore::Native))
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            input: Tensor<2, Bool>,
+            constant_value: Tensor<1, Bool>,
+        ) -> Tensor<2, Bool> {
+            let output = input
+                .int()
+                .cast(burn::tensor::DType::I32)
+                .pad(
+                    [(0usize, 0usize), (1usize, 1usize)],
+                    burn::tensor::ops::PadMode::Constant(
+                        f32::from(u8::from(constant_value.into_scalar::<bool>())),
+                    ),
+                )
+                .bool();
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_pad_constant_runtime_rank1_tensor() {
+        let config = PadConfig {
+            pads: PadInput::Static(vec![(1, 1), (1, 1)]),
+            constant_value: ConstantValueInput::Runtime(RuntimeInputRef {
+                name: "constant_value".to_string(),
+                input_index: 1,
+            }),
+            mode: PadMode::Constant,
+        };
+        let node = PadNodeBuilder::new("pad1")
+            .input_tensor("input", 2, DType::F32)
+            .input_tensor("constant_value", 1, DType::F32)
+            .output_tensor("output", 2, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<2>, constant_value: Tensor<1>) -> Tensor<2> {
+            let output = input
+                .pad(
+                    [(1usize, 1usize), (1usize, 1usize)],
+                    burn::tensor::ops::PadMode::Constant(constant_value.into_scalar()),
                 );
             output
         }

@@ -557,6 +557,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/pad/pad_edge.onnx")
         .input("tests/pad/pad_ndim.onnx")
         .input("tests/pad/pad_optional_constant_value.onnx")
+        .input("tests/pad/pad_rank1_constant_value.onnx")
         .input("tests/pad/pad_reflect.onnx")
         .input("tests/pad/pad_runtime_axes.onnx")
         .input("tests/pad/pad_runtime_constant.onnx")
