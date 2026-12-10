@@ -227,6 +227,10 @@ impl ProcessorRegistry {
             NodeType::Swish,
             Box::new(crate::node::swish::SwishProcessor),
         );
+        registry.register(
+            NodeType::SwiGlu,
+            Box::new(crate::node::swiglu::SwiGluProcessor),
+        );
 
         // Logical operations
         registry.register(NodeType::Not, Box::new(crate::node::not::NotProcessor));
@@ -369,6 +373,10 @@ impl ProcessorRegistry {
         registry.register(
             NodeType::LayerNormalization,
             Box::new(crate::node::layer_norm::LayerNormProcessor),
+        );
+        registry.register(
+            NodeType::RMSNormalization,
+            Box::new(crate::node::rms_norm::RmsNormProcessor),
         );
         registry.register(
             NodeType::GroupNormalization,

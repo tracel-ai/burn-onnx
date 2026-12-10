@@ -10,7 +10,8 @@ include_models!(
     range_int32_mixed,
     range_float_runtime,
     range_double_mixed,
-    range_int16
+    range_int16,
+    range_half
 );
 
 #[cfg(test)]
@@ -221,5 +222,33 @@ mod tests {
 
         let expected = TensorData::from([-3i16, -1, 1]);
         output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn range_half() {
+        use half::{bf16, f16};
+
+        let device = Default::default();
+        let model = range_half::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/range_half.bpk"),
+            &device,
+        );
+
+        // float16 with runtime start/limit/delta, bfloat16 with a runtime limit only.
+        let (f16_out, bf16_out) = model.forward(
+            f16::from_f32(1.0),
+            f16::from_f32(5.0),
+            f16::from_f32(1.5),
+            bf16::from_f32(2.0),
+        );
+
+        f16_out.to_data().assert_eq(
+            &TensorData::from([1.0f32, 2.5, 4.0].map(f16::from_f32)),
+            true,
+        );
+        bf16_out.to_data().assert_eq(
+            &TensorData::from([0.5f32, 0.75, 1.0, 1.25, 1.5, 1.75].map(bf16::from_f32)),
+            true,
+        );
     }
 }

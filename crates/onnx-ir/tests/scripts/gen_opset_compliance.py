@@ -104,6 +104,7 @@ SUPPORTED_OPS = {
     "PRelu": "prelu",
     "ThresholdedRelu": "thresholded_relu",
     "Swish": "unary_float",
+    "SwiGLU": "binary_float",
     # Comparison
     "Equal": "comparison",
     "Greater": "comparison",
@@ -192,6 +193,7 @@ SUPPORTED_OPS = {
     "GroupNormalization": "group_norm",
     "LpNormalization": "lp_normalization",
     "MeanVarianceNormalization": "mean_variance_normalization",
+    "RMSNormalization": "rms_norm",
     "LRN": "lrn",
     # Utility
     "Dropout": "dropout",
@@ -740,6 +742,16 @@ def make_layer_norm(op_name: str, opset: int):
         op_name, [_p(op_name, "input"), _p(op_name, "scale"), _p(op_name, "bias")], [_p(op_name, "output")], name=_p(op_name, "node"), axis=-1
     )
     return [node], [inp], [out], [scale, bias]
+
+
+def make_rms_norm(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [2, 3, 4])
+    scale = numpy_helper.from_array(np.ones([4], dtype=np.float32), name=_p(op_name, "scale"))
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, None)
+    node = helper.make_node(
+        op_name, [_p(op_name, "input"), _p(op_name, "scale")], [_p(op_name, "output")], name=_p(op_name, "node"), axis=-1
+    )
+    return [node], [inp], [out], [scale]
 
 
 def make_group_norm(op_name: str, opset: int):
@@ -1534,6 +1546,7 @@ GENERATORS = {
     "layer_norm": make_layer_norm,
     "group_norm": make_group_norm,
     "lp_normalization": make_lp_normalization,
+    "rms_norm": make_rms_norm,
     "mean_variance_normalization": make_mean_variance_normalization,
     "dropout": make_dropout,
     "identity": make_identity,

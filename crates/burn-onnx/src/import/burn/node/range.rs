@@ -1,4 +1,5 @@
 use super::prelude::*;
+use crate::burn::argument_helpers::scalar_type_tokens;
 use onnx_ir::ir::{ArgType, DType};
 use onnx_ir::node::range::RangeInput;
 use proc_macro2::Literal;
@@ -10,6 +11,11 @@ fn static_literal(input: &RangeInput, dtype: &DType) -> Option<TokenStream> {
     match (input, dtype) {
         (RangeInput::StaticFloat(v), DType::F32) => {
             Some(super::super::codegen::f32_to_tokens(*v as f32))
+        }
+        (RangeInput::StaticFloat(v), DType::F16 | DType::BF16) => {
+            let ty = scalar_type_tokens(dtype);
+            let lit = super::super::codegen::f64_to_tokens(*v);
+            Some(quote! { #ty::from_f64(#lit) })
         }
         (RangeInput::StaticFloat(v), _) => Some(super::super::codegen::f64_to_tokens(*v)),
         (RangeInput::Static(v), DType::I32) => {
@@ -103,15 +109,31 @@ impl NodeCodegen for onnx_ir::node::range::RangeNode {
         let to_output = match elem_dtype {
             DType::F64 => quote! { .cast(burn::tensor::FloatDType::F64) },
             DType::F32 => quote! { .cast(burn::tensor::FloatDType::F32) },
+            DType::F16 => quote! { .cast(burn::tensor::FloatDType::F16) },
+            DType::BF16 => quote! { .cast(burn::tensor::FloatDType::BF16) },
             _ => {
                 let output_dtype = elem_dtype.to_tokens();
                 quote! { .cast(#output_dtype) }
             }
         };
-        let zero = if elem_dtype.is_float() {
-            Literal::f64_unsuffixed(0.0)
+        // `half` types have no primitive literals or `as` casts.
+        let is_half = matches!(elem_dtype, DType::F16 | DType::BF16);
+        let zero = if is_half {
+            let ty = scalar_type_tokens(&elem_dtype);
+            quote! { #ty::ZERO }
+        } else if elem_dtype.is_float() {
+            let lit = Literal::f64_unsuffixed(0.0);
+            quote! { #lit }
         } else {
-            Literal::i64_unsuffixed(0)
+            let lit = Literal::i64_unsuffixed(0);
+            quote! { #lit }
+        };
+        let to_f64 = |value: TokenStream| {
+            if is_half {
+                quote! { #value.to_f64() }
+            } else {
+                quote! { #value as f64 }
+            }
         };
 
         // Use formula: output[i] = start + i * delta, for i in 0..n
@@ -146,15 +168,17 @@ impl NodeCodegen for onnx_ir::node::range::RangeNode {
                 // Floats subtract in the element type, like the ONNX function body
                 // and ORT. Ints widen first so a narrow subtraction cannot overflow.
                 let diff = if elem_dtype.is_float() {
-                    quote! { ((#limit - #start) as f64) }
+                    let diff = to_f64(quote! { (#limit - #start) });
+                    quote! { (#diff) }
                 } else {
                     quote! { ((#limit as i128 - #start as i128) as f64) }
                 };
+                let delta_f64 = to_f64(delta.clone());
                 quote! {
                     let #output = {
                         let (start, limit, delta) = (#start_value, #limit_value, #delta_value);
                         assert!(#delta != #zero);
-                        let n = (#diff / #delta as f64)
+                        let n = (#diff / #delta_f64)
                             .ceil().max(0.0) as i64;
                         Tensor::arange(0..n, self.device())
                             #to_output
@@ -581,6 +605,69 @@ mod tests {
                     .mul_scalar(delta)
                     .add_scalar(start)
             };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_range_f16_runtime() {
+        let runtime = |name: &str, input_index| {
+            RangeInput::Runtime(RuntimeInputRef {
+                name: name.to_string(),
+                input_index,
+            })
+        };
+        let config = RangeConfig::new(
+            runtime("start", 0),
+            runtime("limit", 1),
+            runtime("delta", 2),
+        );
+        let node = RangeNodeBuilder::new("range1")
+            .input_scalar("start", DType::F16)
+            .input_scalar("limit", DType::F16)
+            .input_scalar("delta", DType::F16)
+            .output_tensor("output", 1, DType::F16)
+            .config(config)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(
+            &self,
+            start: half::f16,
+            limit: half::f16,
+            delta: half::f16,
+        ) -> Tensor<1> {
+            let output = {
+                let (start, limit, delta) = (start, limit, delta);
+                assert!(delta != half::f16::ZERO);
+                let n = (((limit - start).to_f64()) / delta.to_f64()).ceil().max(0.0) as i64;
+                Tensor::arange(0..n, self.device())
+                    .cast(burn::tensor::FloatDType::F16)
+                    .mul_scalar(delta)
+                    .add_scalar(start)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_range_bf16_static() {
+        let config = RangeConfig::new(
+            RangeInput::StaticFloat(0.5),
+            RangeInput::StaticFloat(2.0),
+            RangeInput::StaticFloat(0.25),
+        );
+        let node = RangeNodeBuilder::new("range1")
+            .output_tensor("output", 1, DType::BF16)
+            .config(config)
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self) -> Tensor<1> {
+            let output = Tensor::arange(0..6i64, self.device())
+                .cast(burn::tensor::FloatDType::BF16)
+                .mul_scalar(half::bf16::from_f64(0.25f64))
+                .add_scalar(half::bf16::from_f64(0.5f64));
             output
         }
         ");

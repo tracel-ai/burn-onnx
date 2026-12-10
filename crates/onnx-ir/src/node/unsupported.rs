@@ -60,7 +60,6 @@ define_placeholder_node! {
     OptionalGetElementNode,
     OptionalHasElementNode,
     QuantizeLinearNode,
-    RMSNormalizationNode,
     RegexFullMatchNode,
     RoiAlignNode,
     RotaryEmbeddingNode,

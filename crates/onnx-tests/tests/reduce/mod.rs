@@ -14,7 +14,8 @@ include_models!(
     reduce_log_sum,
     reduce_log_sum_exp,
     reduce_runtime_axes,
-    reduce_shape
+    reduce_shape,
+    reduce_empty_set
 );
 
 #[cfg(test)]
@@ -622,5 +623,39 @@ mod tests {
         let x = Tensor::<3>::zeros([65537, 3, 4], &device);
         let (.., wrapped_prod) = model.forward(x);
         assert_eq!(wrapped_prod, 3_377_777_030_725_635);
+    }
+
+    #[test]
+    fn reduce_empty_set() {
+        let device = Default::default();
+        let model = reduce_empty_set::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/reduce_empty_set.bpk"),
+            &device,
+        );
+
+        let x = Tensor::<3>::from_data(
+            TensorData::new(alloc::vec::Vec::<f32>::new(), [2, 0, 4]),
+            (&device, burn::tensor::DType::F32),
+        );
+        let xi = Tensor::<3, Int>::from_data(
+            TensorData::new(alloc::vec::Vec::<i32>::new(), [2, 0, 4]),
+            (&device, burn::tensor::DType::I32),
+        );
+
+        let (max, min, lse, max_int, min_int) = model.forward(x, xi);
+
+        let inf = f32::INFINITY;
+        max.to_data()
+            .assert_eq(&TensorData::from([[[-inf; 4]], [[-inf; 4]]]), true);
+        min.to_data()
+            .assert_eq(&TensorData::from([[[inf; 4]], [[inf; 4]]]), true);
+        lse.to_data()
+            .assert_eq(&TensorData::from([[-inf; 4], [-inf; 4]]), true);
+        max_int
+            .to_data()
+            .assert_eq(&TensorData::from([[i32::MIN; 4], [i32::MIN; 4]]), true);
+        min_int
+            .to_data()
+            .assert_eq(&TensorData::from([[i32::MAX; 4], [i32::MAX; 4]]), true);
     }
 }

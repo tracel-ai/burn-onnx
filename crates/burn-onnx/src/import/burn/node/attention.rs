@@ -8,9 +8,24 @@ use onnx_ir::node::attention::AttentionQkMatmulOutputMode;
 
 /// Whether this attention node can use `burn::tensor::module::attention()`.
 ///
-/// Only the qk_matmul intermediate output needs the hand-written path.
+/// The qk_matmul intermediate output and a softmax in a type other than Q's need
+/// the hand-written path.
 fn use_burn_attention(node: &onnx_ir::attention::AttentionNode) -> bool {
-    !node.outputs.get(3).is_some_and(|a| !a.is_optional())
+    !node.outputs.get(3).is_some_and(|a| !a.is_optional()) && softmax_cast(node).is_none()
+}
+
+/// The type the softmax runs in, when `softmax_precision` asks for one other than
+/// Q's.
+fn softmax_cast(node: &onnx_ir::attention::AttentionNode) -> Option<DType> {
+    let q_dtype = node.inputs.first()?.ty.elem_type();
+    node.config
+        .softmax_precision
+        .filter(|precision| *precision != q_dtype)
+}
+
+/// Whether a sliding window (opset 25) bounds the visible keys.
+fn has_window(node: &onnx_ir::attention::AttentionNode) -> bool {
+    node.config.left_window_size >= 0 || node.config.right_window_size >= 0
 }
 
 /// Whether the external KV cache supplies per-batch valid lengths.
@@ -105,15 +120,10 @@ fn prelude(node: &onnx_ir::attention::AttentionNode, scope: &mut ScopeAtPosition
         let present_k = arg_to_ident(node.outputs.get(1).unwrap());
         let present_v = arg_to_ident(node.outputs.get(2).unwrap());
 
-        // The causal mask is offset by the length of the cache.
-        let new_len = node
-            .config
-            .is_causal
-            .then(|| quote! { let new_len = k.dims()[2]; });
-        let past_len = node
-            .config
-            .is_causal
-            .then(|| quote! { let past_len = k.dims()[2] - new_len; });
+        // The causal mask and the window are offset by the length of the cache.
+        let offset = node.config.is_causal || has_window(node);
+        let new_len = offset.then(|| quote! { let new_len = k.dims()[2]; });
+        let past_len = offset.then(|| quote! { let past_len = k.dims()[2] - new_len; });
         body.extend(quote! {
             #new_len
             let #present_k = Tensor::cat([#past_k, k].to_vec(), 2);
@@ -186,18 +196,46 @@ fn native_causal(node: &onnx_ir::attention::AttentionNode, rank: usize) -> bool 
     node.config.is_causal
         && !has_user_mask
         && !has_lengths(node)
+        && !has_window(node)
         && matches!(
             (static_dim(&node.inputs[0], seq_axis), static_dim(&node.inputs[1], seq_axis)),
             (Some(q), Some(k)) if q == k
         )
 }
 
-/// The ONNX causal mask over the full `[batch, heads, q, k]` score shape: `true`
-/// where key `j > i + past_len` is hidden from query `i`. Reads `q`, `k` and, with
-/// a cache, `past_len`.
-fn causal_mask(past_kv: bool, lengths: bool) -> TokenStream {
-    if lengths {
-        return quote! {{
+/// The keys hidden by position over the full `[batch, heads, q, k]` score shape,
+/// or `None` when neither causal masking nor a window applies. Query `i` sits at
+/// position `p = i + offset`; causal masking hides key `j > p`, and the window hides
+/// `j < p - left_window_size` and `j > p + right_window_size`. The offset is
+/// `past_len` with an internal cache and `nonpad_kv_seqlen[b] - q_len` with an
+/// external one. Reads `q`, `k`, and `past_len` or `cache_lengths`.
+fn position_mask(node: &onnx_ir::attention::AttentionNode, past_kv: bool) -> Option<TokenStream> {
+    let config = &node.config;
+    // Each hidden range is `cols.<compare>(rows<shift>)`.
+    let mut ranges = Vec::new();
+    if config.is_causal {
+        ranges.push((quote! { greater }, quote! {}));
+    }
+    let (left, right) = (config.left_window_size, config.right_window_size);
+    if left >= 0 {
+        ranges.push((quote! { lower }, quote! { .sub_scalar(#left) }));
+    }
+    if right >= 0 {
+        ranges.push((quote! { greater }, quote! { .add_scalar(#right) }));
+    }
+    // All but the last range read clones of `cols` and `rows`.
+    let last = ranges.len().checked_sub(1)?;
+    let hidden = ranges
+        .iter()
+        .enumerate()
+        .map(|(index, (compare, shift))| {
+            let clone = (index != last).then(|| quote! { .clone() });
+            quote! { cols #clone.#compare(rows #clone #shift) }
+        })
+        .reduce(|acc, range| quote! { #acc.bool_or(#range) })?;
+
+    if has_lengths(node) {
+        return Some(quote! {{
             let [batch, heads, q_len, _] = q.dims();
             let k_len = k.dims()[2];
             let offset = cache_lengths.clone().reshape([batch, 1, 1, 1]) - q_len as i64;
@@ -205,11 +243,11 @@ fn causal_mask(past_kv: bool, lengths: bool) -> TokenStream {
                 .reshape([1, 1, q_len, 1]) + offset;
             let cols = Tensor::<1, Int>::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
                 .reshape([1, 1, 1, k_len]);
-            cols.greater(rows).expand([batch, heads, q_len, k_len])
-        }};
+            #hidden.expand([batch, heads, q_len, k_len])
+        }});
     }
     let offset = past_kv.then(|| quote! { .add_scalar(past_len as i64) });
-    quote! {{
+    Some(quote! {{
         let [batch, heads, q_len, _] = q.dims();
         let k_len = k.dims()[2];
         let rows = Tensor::<1, Int>::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
@@ -219,19 +257,19 @@ fn causal_mask(past_kv: bool, lengths: bool) -> TokenStream {
         let cols = Tensor::<1, Int>::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
             .reshape([1, k_len])
             .expand([q_len, k_len]);
-        cols.greater(rows)
+        #hidden
             .unsqueeze::<4>()
             .expand([batch, heads, q_len, k_len])
-    }}
+    }})
 }
 
 /// An ONNX attention mask lifted to rank 4. Masks broadcast right-aligned against
 /// `[batch, heads, q, k]`, so lower ranks gain leading axes.
 fn lift_mask(mask: TokenStream, rank: usize) -> TokenStream {
     match rank {
-        2 | 3 => quote! { #mask.unsqueeze::<4>() },
+        1..=3 => quote! { #mask.unsqueeze::<4>() },
         4 => mask,
-        _ => panic!("Attention mask must be rank 2, 3, or 4"),
+        _ => panic!("Attention mask must be rank 1, 2, 3, or 4"),
     }
 }
 
@@ -316,10 +354,6 @@ impl NodeCodegen for onnx_ir::attention::AttentionNode {
     }
 
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
-        if self.config.softmax_precision.is_some() {
-            panic!("Attention: non-default softmax precision is not yet supported")
-        }
-
         if use_burn_attention(self) {
             forward_burn_attention(self, scope)
         } else {
@@ -351,13 +385,19 @@ fn forward_burn_attention(
 
     // Unmasked native caches already handle padding and per-batch causal alignment.
     // Keep this path free of score-sized masks/biases so optimized kernels can serve it.
-    let unmasked_cache = has_lengths(node) && !node.inputs.get(3).is_some_and(|a| !a.is_optional());
+    let unmasked_cache = has_lengths(node)
+        && !node.inputs.get(3).is_some_and(|a| !a.is_optional())
+        && !has_window(node);
     let native_causal = if unmasked_cache {
         node.config.is_causal
     } else {
         native_causal(node, rank)
     };
-    let explicit_causal = node.config.is_causal && !native_causal;
+    let positions = if native_causal {
+        None
+    } else {
+        position_mask(node, past_kv)
+    };
 
     let scale_tokens = match node.config.scale {
         Some(scale) => quote! { Some(#scale) },
@@ -391,15 +431,16 @@ fn forward_burn_attention(
         None => (None, None),
     };
     let has_user_mask = hide.is_some() || bias.is_some();
-    let mask = match (hide, explicit_causal) {
-        (Some(hide), true) => {
-            let causal = causal_mask(past_kv, has_lengths(node));
-            body.extend(quote! { let causal = #causal; });
-            Some(quote! { #hide.expand(causal.dims()).bool_or(causal) })
+    let mask = match (hide, positions) {
+        (Some(hide), Some(positions)) => {
+            // The user mask is read first, so that `positions` cannot shadow it.
+            Some(quote! {{
+                let hide = #hide;
+                let positions = #positions;
+                hide.expand(positions.dims()).bool_or(positions)
+            }})
         }
-        (Some(hide), false) => Some(hide),
-        (None, true) => Some(causal_mask(past_kv, has_lengths(node))),
-        (None, false) => None,
+        (hide, positions) => hide.or(positions),
     };
     if let Some(mask) = &mask {
         body.extend(quote! { let hide = #mask; });
@@ -409,9 +450,9 @@ fn forward_burn_attention(
     }
 
     // A query row with every key hidden has no softmax; ONNX defines its output as
-    // zeros. The causal mask alone always leaves key 0 visible, so only a user mask
-    // can hide a whole row.
-    let row_guard = (has_user_mask || unmasked_cache).then(|| {
+    // zeros. The causal mask alone always leaves key 0 visible, so only a user mask,
+    // a window or the external cache's lengths can hide a whole row.
+    let row_guard = (has_user_mask || unmasked_cache || has_window(node)).then(|| {
         let hidden = if unmasked_cache {
             if node.config.is_causal {
                 quote! {{
@@ -503,13 +544,13 @@ fn forward_custom(
     });
 
     // Everything that masks a score folds into one additive bias over the full score
-    // shape: the user mask (a bool one as 0 / -inf) and the causal mask.
+    // shape: the user mask (a bool one as 0 / -inf), the causal mask and the window.
     let user = user_mask(node, scope);
-    let masked = user.is_some() || node.config.is_causal;
+    let positions = position_mask(node, past_kv);
+    let masked = user.is_some() || positions.is_some();
     if masked {
-        let causal = node.config.is_causal.then(|| {
-            let causal = causal_mask(past_kv, has_lengths(node));
-            quote! { let score_bias = score_bias.mask_fill(#causal, f32::NEG_INFINITY); }
+        let causal = positions.map(|positions| {
+            quote! { let score_bias = score_bias.mask_fill(#positions, f32::NEG_INFINITY); }
         });
         let user = match user {
             Some(UserMask::Bias(mask)) => {
@@ -561,22 +602,42 @@ fn forward_custom(
         let inv_softcap = 1.0 / softcap;
         quote! { let qk = (qk * #inv_softcap).tanh() * #softcap; }
     });
-    let (add_bias, row_guard) = if masked {
-        (
-            quote! { let qk = qk + score_bias.clone(); },
-            // A query row with every key hidden has no softmax; ONNX defines it as
-            // zeros.
-            quote! {
-                let scores = {
-                    let hidden_rows = score_bias.max_dim(3).equal_elem(f32::NEG_INFINITY);
-                    let dims = scores.dims();
-                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
-                };
-            },
-        )
-    } else {
-        (quote! {}, quote! {})
+    let add_bias = masked.then(|| quote! { let qk = qk + score_bias.clone(); });
+
+    // softmax_precision: the softmax runs in the requested type, and its result is
+    // cast back to Q's type. The cast can overflow finite scores to -inf.
+    let (to_precision, from_precision) = match softmax_cast(node) {
+        Some(precision) => {
+            let precision = precision.to_tokens();
+            let q_dtype = node.inputs[0].ty.elem_type().to_tokens();
+            (
+                quote! {
+                    let qk = qk.cast(#precision);
+                    let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
+                },
+                quote! { let scores = scores.cast(#q_dtype); },
+            )
+        }
+        None => (quote! {}, quote! {}),
     };
+
+    // A query row with every key hidden has no softmax; ONNX defines it as zeros.
+    let masked_rows = quote! { score_bias.max_dim(3).equal_elem(f32::NEG_INFINITY) };
+    let hidden_rows = match (masked, softmax_cast(node).is_some()) {
+        (true, true) => Some(quote! { #masked_rows.bool_or(overflowed_rows) }),
+        (true, false) => Some(masked_rows),
+        (false, true) => Some(quote! { overflowed_rows }),
+        (false, false) => None,
+    };
+    let row_guard = hidden_rows.map(|hidden_rows| {
+        quote! {
+            let scores = {
+                let hidden_rows = #hidden_rows;
+                let dims = scores.dims();
+                scores.mask_fill(hidden_rows.expand(dims), 0.0)
+            };
+        }
+    });
 
     quote! {
         let (#(#output_names,)*) = {
@@ -591,8 +652,10 @@ fn forward_custom(
             #after_softcap
             #add_bias
             #after_mask
+            #to_precision
             let scores = softmax(qk, 3);
             #row_guard
+            #from_precision
             #after_softmax
             let #output_y = scores.matmul(v);
             #reshape_output
@@ -634,6 +697,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [3, 4, 5] {
@@ -732,6 +797,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [3, 4, 5] {
@@ -831,6 +898,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [3, 4, 5] {
@@ -918,6 +987,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [4, 5] {
@@ -1064,6 +1135,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [4, 5] {
@@ -1215,6 +1288,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         for i in [4, 5] {
@@ -1363,6 +1438,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         let mut absent = node.inputs[0].clone();
@@ -1415,6 +1492,8 @@ mod tests {
                 None,
                 0.0,
                 None,
+                -1,
+                -1,
             ))
             .build();
         let mut absent = node.inputs[0].clone();
@@ -1460,6 +1539,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1523,6 +1604,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 3, DType::F32)
@@ -1587,6 +1670,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1667,6 +1752,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1743,6 +1830,8 @@ mod tests {
             scale: None,
             softcap: 50.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1806,6 +1895,8 @@ mod tests {
             scale: Some(0.125),
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1869,6 +1960,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -1945,6 +2038,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2021,6 +2116,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2107,6 +2204,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2193,6 +2292,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2280,6 +2381,8 @@ mod tests {
             scale: None,
             softcap: 30.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2368,6 +2471,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2455,6 +2560,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2533,6 +2640,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         };
         let node = AttentionNodeBuilder::new("attn1")
             .input_tensor("query", 4, DType::F32)
@@ -2633,6 +2742,8 @@ mod tests {
             scale: None,
             softcap: 0.0,
             softmax_precision: None,
+            left_window_size: -1,
+            right_window_size: -1,
         }
     }
 
@@ -2699,28 +2810,27 @@ mod tests {
                 let q = query;
                 let k = key;
                 let v = value;
-                let causal = {
-                    let [batch, heads, q_len, _] = q.dims();
-                    let k_len = k.dims()[2];
-                    let rows = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([q_len, 1])
-                        .expand([q_len, k_len]);
-                    let cols = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([1, k_len])
-                        .expand([q_len, k_len]);
-                    cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                let hide = {
+                    let hide = attn_mask.bool_not().unsqueeze::<4>();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
                 };
-                let hide = attn_mask
-                    .bool_not()
-                    .unsqueeze::<4>()
-                    .expand(causal.dims())
-                    .bool_or(causal);
                 let hidden_rows = hide.clone().all_dim(3);
                 let output = burn::tensor::module::attention(
                     q,
@@ -2770,24 +2880,27 @@ mod tests {
                 let q = query;
                 let k = key;
                 let v = value;
-                let causal = {
-                    let [batch, heads, q_len, _] = q.dims();
-                    let k_len = k.dims()[2];
-                    let rows = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([q_len, 1])
-                        .expand([q_len, k_len]);
-                    let cols = Tensor::<
-                        1,
-                        Int,
-                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
-                        .reshape([1, k_len])
-                        .expand([q_len, k_len]);
-                    cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                let hide = {
+                    let hide = padding.bool_not();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.greater(rows).unsqueeze::<4>().expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
                 };
-                let hide = padding.bool_not().expand(causal.dims()).bool_or(causal);
                 let hidden_rows = hide.clone().all_dim(3);
                 let output = burn::tensor::module::attention(
                     q,
@@ -2907,6 +3020,526 @@ mod tests {
                 (output, present_key, present_value, qk_output)
             };
             (output, present_key, present_value, qk_output)
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_rank1_bool_mask() {
+        let mut config = causal_config();
+        config.is_causal = false;
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 2, 3, 4], DType::F32)
+            .input_tensor_shape("key", vec![1, 2, 4, 4], DType::F32)
+            .input_tensor_shape("value", vec![1, 2, 4, 4], DType::F32)
+            .input_tensor("mask", 1, DType::Bool(BoolStore::Native))
+            .output_tensor("output", 4, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+            mask: Tensor<1, Bool>,
+        ) -> Tensor<4> {
+            let (output,) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let hide = mask.bool_not().unsqueeze::<4>();
+                let hidden_rows = hide.clone().all_dim(3);
+                let output = burn::tensor::module::attention(
+                    q,
+                    k,
+                    v,
+                    Some(hide),
+                    None,
+                    None,
+                    burn::tensor::ops::AttentionModuleOptions {
+                        scale: None,
+                        softcap: None,
+                        is_causal: false,
+                        ..Default::default()
+                    },
+                );
+                let output = {
+                    let dims = output.dims();
+                    output.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                (output,)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_softmax_precision_without_cache() {
+        // Outputs [Y, "", "", qk_matmul_output]: no KV cache, and the softmax runs
+        // in f64.
+        let mut config = causal_config();
+        config.is_causal = false;
+        config.softmax_precision = Some(DType::F64);
+        config.qk_matmul_output_mode = AttentionQkMatmulOutputMode::MatmulAfterSoftmax;
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 2, 2, 4], DType::F32)
+            .input_tensor_shape("key", vec![1, 2, 3, 4], DType::F32)
+            .input_tensor_shape("value", vec![1, 2, 3, 4], DType::F32)
+            .output_tensor("output", 4, DType::F32)
+            .output_tensor("", 4, DType::F32)
+            .output_tensor("", 4, DType::F32)
+            .output_tensor("qk_output", 4, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+        ) -> (Tensor<4>, Tensor<4>) {
+            let (output, qk_output) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let scale = (1.0 / (q.dims()[3] as f64).sqrt()).sqrt();
+                let q_scaled = q * scale;
+                let k_scaled = k * scale;
+                let k_transpose = k_scaled.transpose();
+                let qk = q_scaled.matmul(k_transpose);
+                let qk = qk.cast(burn::tensor::DType::F64);
+                let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
+                let scores = softmax(qk, 3);
+                let scores = {
+                    let hidden_rows = overflowed_rows;
+                    let dims = scores.dims();
+                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                let scores = scores.cast(burn::tensor::DType::F32);
+                let qk_output = scores.clone();
+                let output = scores.matmul(v);
+                (output, qk_output)
+            };
+            (output, qk_output)
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_softmax_precision_selects_custom_path() {
+        // No qk_matmul_output, but the softmax runs in f32 for f16 inputs, which
+        // burn's attention does not expose.
+        let mut config = causal_config();
+        config.is_causal = false;
+        config.softmax_precision = Some(DType::F32);
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 2, 2, 4], DType::F16)
+            .input_tensor_shape("key", vec![1, 2, 2, 4], DType::F16)
+            .input_tensor_shape("value", vec![1, 2, 2, 4], DType::F16)
+            .output_tensor("output", 4, DType::F16)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, query: Tensor<4>, key: Tensor<4>, value: Tensor<4>) -> Tensor<4> {
+            let (output,) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let scale = (1.0 / (q.dims()[3] as f64).sqrt()).sqrt();
+                let q_scaled = q * scale;
+                let k_scaled = k * scale;
+                let k_transpose = k_scaled.transpose();
+                let qk = q_scaled.matmul(k_transpose);
+                let qk = qk.cast(burn::tensor::DType::F32);
+                let overflowed_rows = qk.clone().max_dim(3).equal_elem(f32::NEG_INFINITY);
+                let scores = softmax(qk, 3);
+                let scores = {
+                    let hidden_rows = overflowed_rows;
+                    let dims = scores.dims();
+                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                let scores = scores.cast(burn::tensor::DType::F16);
+                let output = scores.matmul(v);
+                (output,)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_bidirectional_window_with_bias() {
+        let mut config = causal_config();
+        config.is_causal = false;
+        config.left_window_size = 1;
+        config.right_window_size = 2;
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 1, 5, 4], DType::F32)
+            .input_tensor_shape("key", vec![1, 1, 5, 4], DType::F32)
+            .input_tensor_shape("value", vec![1, 1, 5, 4], DType::F32)
+            .input_tensor("bias", 2, DType::F32)
+            .output_tensor("output", 4, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+            bias: Tensor<2>,
+        ) -> Tensor<4> {
+            let (output,) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let hide = {
+                    let [batch, heads, q_len, _] = q.dims();
+                    let k_len = k.dims()[2];
+                    let rows = Tensor::<
+                        1,
+                        Int,
+                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                        .reshape([q_len, 1])
+                        .expand([q_len, k_len]);
+                    let cols = Tensor::<
+                        1,
+                        Int,
+                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                        .reshape([1, k_len])
+                        .expand([q_len, k_len]);
+                    cols.clone()
+                        .lower(rows.clone().sub_scalar(1i64))
+                        .bool_or(cols.greater(rows.add_scalar(2i64)))
+                        .unsqueeze::<4>()
+                        .expand([batch, heads, q_len, k_len])
+                };
+                let score_bias = bias.unsqueeze::<4>();
+                let hidden_rows = {
+                    let shape = [q.dims()[0], q.dims()[1], q.dims()[2], k.dims()[2]];
+                    score_bias
+                        .clone()
+                        .expand(shape)
+                        .mask_fill(hide.clone().expand(shape), f32::NEG_INFINITY)
+                        .max_dim(3)
+                        .equal_elem(f32::NEG_INFINITY)
+                };
+                let output = burn::tensor::module::attention(
+                    q,
+                    k,
+                    v,
+                    Some(hide),
+                    Some(score_bias),
+                    None,
+                    burn::tensor::ops::AttentionModuleOptions {
+                        scale: None,
+                        softcap: None,
+                        is_causal: false,
+                        ..Default::default()
+                    },
+                );
+                let output = {
+                    let dims = output.dims();
+                    output.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                (output,)
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_causal_window_with_cache() {
+        // Equal static Q and K lengths would allow burn's own is_causal; the window
+        // needs the explicit mask, offset by the cache.
+        let mut config = causal_config();
+        config.left_window_size = 2;
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 2, 3, 4], DType::F32)
+            .input_tensor_shape("key", vec![1, 2, 3, 4], DType::F32)
+            .input_tensor_shape("value", vec![1, 2, 3, 4], DType::F32)
+            .input_tensor("mask", 2, DType::Bool(BoolStore::Native))
+            .input_tensor("past_key", 4, DType::F32)
+            .input_tensor("past_value", 4, DType::F32)
+            .output_tensor("output", 4, DType::F32)
+            .output_tensor("present_key", 4, DType::F32)
+            .output_tensor("present_value", 4, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+            mask: Tensor<2, Bool>,
+            past_key: Tensor<4>,
+            past_value: Tensor<4>,
+        ) -> (Tensor<4>, Tensor<4>, Tensor<4>) {
+            let (output, present_key, present_value) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let new_len = k.dims()[2];
+                let present_key = Tensor::cat([past_key, k].to_vec(), 2);
+                let k = present_key.clone();
+                let present_value = Tensor::cat([past_value, v].to_vec(), 2);
+                let v = present_value.clone();
+                let past_len = k.dims()[2] - new_len;
+                let hide = {
+                    let hide = mask.bool_not().unsqueeze::<4>();
+                    let positions = {
+                        let [batch, heads, q_len, _] = q.dims();
+                        let k_len = k.dims()[2];
+                        let rows = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([q_len, 1])
+                            .add_scalar(past_len as i64)
+                            .expand([q_len, k_len]);
+                        let cols = Tensor::<
+                            1,
+                            Int,
+                        >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                            .reshape([1, k_len])
+                            .expand([q_len, k_len]);
+                        cols.clone()
+                            .greater(rows.clone())
+                            .bool_or(cols.lower(rows.sub_scalar(2i64)))
+                            .unsqueeze::<4>()
+                            .expand([batch, heads, q_len, k_len])
+                    };
+                    hide.expand(positions.dims()).bool_or(positions)
+                };
+                let hidden_rows = hide.clone().all_dim(3);
+                let output = burn::tensor::module::attention(
+                    q,
+                    k,
+                    v,
+                    Some(hide),
+                    None,
+                    None,
+                    burn::tensor::ops::AttentionModuleOptions {
+                        scale: None,
+                        softcap: None,
+                        is_causal: false,
+                        ..Default::default()
+                    },
+                );
+                let output = {
+                    let dims = output.dims();
+                    output.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                (output, present_key, present_value)
+            };
+            (output, present_key, present_value)
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_custom_window() {
+        let mut config = causal_config();
+        config.left_window_size = 1;
+        config.qk_matmul_output_mode = AttentionQkMatmulOutputMode::MatmulAfterSoftmax;
+        let node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![1, 2, 4, 4], DType::F32)
+            .input_tensor_shape("key", vec![1, 2, 4, 4], DType::F32)
+            .input_tensor_shape("value", vec![1, 2, 4, 4], DType::F32)
+            .output_tensor("output", 4, DType::F32)
+            .output_tensor("", 4, DType::F32)
+            .output_tensor("", 4, DType::F32)
+            .output_tensor("qk_output", 4, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+        ) -> (Tensor<4>, Tensor<4>) {
+            let (output, qk_output) = {
+                let q = query;
+                let k = key;
+                let v = value;
+                let scale = (1.0 / (q.dims()[3] as f64).sqrt()).sqrt();
+                let score_bias = {
+                    let shape = [q.dims()[0], q.dims()[1], q.dims()[2], k.dims()[2]];
+                    let score_bias = Tensor::<4>::zeros(shape, (self.device(), q.dtype()));
+                    let score_bias = score_bias
+                        .mask_fill(
+                            {
+                                let [batch, heads, q_len, _] = q.dims();
+                                let k_len = k.dims()[2];
+                                let rows = Tensor::<
+                                    1,
+                                    Int,
+                                >::arange(
+                                        0..q_len as i64,
+                                        (self.device(), burn::tensor::DType::I64),
+                                    )
+                                    .reshape([q_len, 1])
+                                    .expand([q_len, k_len]);
+                                let cols = Tensor::<
+                                    1,
+                                    Int,
+                                >::arange(
+                                        0..k_len as i64,
+                                        (self.device(), burn::tensor::DType::I64),
+                                    )
+                                    .reshape([1, k_len])
+                                    .expand([q_len, k_len]);
+                                cols.clone()
+                                    .greater(rows.clone())
+                                    .bool_or(cols.lower(rows.sub_scalar(1i64)))
+                                    .unsqueeze::<4>()
+                                    .expand([batch, heads, q_len, k_len])
+                            },
+                            f32::NEG_INFINITY,
+                        );
+                    score_bias
+                };
+                let q_scaled = q * scale;
+                let k_scaled = k * scale;
+                let k_transpose = k_scaled.transpose();
+                let qk = q_scaled.matmul(k_transpose);
+                let qk = qk + score_bias.clone();
+                let scores = softmax(qk, 3);
+                let scores = {
+                    let hidden_rows = score_bias.max_dim(3).equal_elem(f32::NEG_INFINITY);
+                    let dims = scores.dims();
+                    scores.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                let qk_output = scores.clone();
+                let output = scores.matmul(v);
+                (output, qk_output)
+            };
+            (output, qk_output)
+        }
+        ");
+    }
+
+    #[test]
+    fn test_attention_window_with_lengths() {
+        // The window over an external cache is offset per batch, so the unmasked
+        // native cache path does not apply.
+        let mut config = causal_config();
+        config.left_window_size = 1;
+        let mut node = AttentionNodeBuilder::new("attn1")
+            .input_tensor_shape("query", vec![2, 2, 2, 4], DType::F32)
+            .input_tensor_shape("key", vec![2, 2, 5, 4], DType::F32)
+            .input_tensor_shape("value", vec![2, 2, 5, 4], DType::F32)
+            .input_tensor("mask", 4, DType::F32)
+            .input_tensor("past_key", 4, DType::F32)
+            .input_tensor("past_value", 4, DType::F32)
+            .input_tensor_shape("lengths", vec![2], DType::I64)
+            .output_tensor("output", 4, DType::F32)
+            .config(config)
+            .build();
+        for i in [3, 4, 5] {
+            node.inputs[i].value_source = onnx_ir::ir::ValueSource::Optional;
+        }
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(
+            &self,
+            query: Tensor<4>,
+            key: Tensor<4>,
+            value: Tensor<4>,
+            lengths: Tensor<1, Int>,
+        ) -> Tensor<4> {
+            let (output,) = {
+                let (q, k, v, cache_lengths) = (query, key, value, lengths);
+                let hide = {
+                    let [batch, heads, q_len, _] = q.dims();
+                    let k_len = k.dims()[2];
+                    let offset = cache_lengths.clone().reshape([batch, 1, 1, 1]) - q_len as i64;
+                    let rows = Tensor::<
+                        1,
+                        Int,
+                    >::arange(0..q_len as i64, (self.device(), burn::tensor::DType::I64))
+                        .reshape([1, 1, q_len, 1]) + offset;
+                    let cols = Tensor::<
+                        1,
+                        Int,
+                    >::arange(0..k_len as i64, (self.device(), burn::tensor::DType::I64))
+                        .reshape([1, 1, 1, k_len]);
+                    cols.clone()
+                        .greater(rows.clone())
+                        .bool_or(cols.lower(rows.sub_scalar(1i64)))
+                        .expand([batch, heads, q_len, k_len])
+                };
+                let score_bias = {
+                    let bias = Tensor::<
+                        4,
+                    >::zeros([1, 1, 1, k.dims()[2]], (self.device(), q.dtype()));
+                    let [batch, heads, q_len, _] = q.dims();
+                    let capacity = k.dims()[2];
+                    let [b, h, rows, width] = bias.dims();
+                    let bias = if width < capacity {
+                        let padding = Tensor::<
+                            4,
+                        >::full(
+                            [b, h, rows, capacity - width],
+                            f32::NEG_INFINITY,
+                            (self.device(), q.dtype()),
+                        );
+                        Tensor::cat(alloc::vec![bias, padding], 3)
+                    } else {
+                        bias
+                    };
+                    let positions = Tensor::<
+                        1,
+                        Int,
+                    >::arange(0..capacity as i64, (self.device(), burn::tensor::DType::I64))
+                        .reshape([1, 1, 1, capacity]);
+                    let padding = positions
+                        .greater_equal(cache_lengths.clone().reshape([batch, 1, 1, 1]));
+                    let shape = [batch, heads, q_len, capacity];
+                    bias.expand(shape).mask_fill(padding.expand(shape), f32::NEG_INFINITY)
+                };
+                let hidden_rows = {
+                    let shape = [q.dims()[0], q.dims()[1], q.dims()[2], k.dims()[2]];
+                    score_bias
+                        .clone()
+                        .expand(shape)
+                        .mask_fill(hide.clone().expand(shape), f32::NEG_INFINITY)
+                        .max_dim(3)
+                        .equal_elem(f32::NEG_INFINITY)
+                };
+                let depth = k.dims()[2];
+                let output = burn::tensor::module::attention(
+                    q,
+                    k,
+                    v,
+                    Some(hide),
+                    Some(score_bias),
+                    Some(burn::tensor::module::AttentionCache::new(cache_lengths, depth)),
+                    burn::tensor::ops::AttentionModuleOptions {
+                        scale: None,
+                        softcap: None,
+                        is_causal: false,
+                        ..Default::default()
+                    },
+                );
+                let output = {
+                    let dims = output.dims();
+                    output.mask_fill(hidden_rows.expand(dims), 0.0)
+                };
+                (output,)
+            };
+            output
         }
         ");
     }

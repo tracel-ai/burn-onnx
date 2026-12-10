@@ -154,7 +154,7 @@ nightly from `main`).
 | [QLinearConv][123]               | ✅             | ✅           |
 | [QLinearMatMul][124]             | ✅             | ✅           |
 | [QuantizeLinear][125]            | ✅             | ✅           |
-| [RMSNormalization][198]          | ❌             | ❌           |
+| [RMSNormalization][198]          | ✅             | ✅           |
 | [RNN][145]                       | ✅             | ✅           |
 | [RandomNormal][126]              | ✅             | ✅           |
 | [RandomNormalLike][127]          | ✅             | ✅           |
@@ -216,6 +216,7 @@ nightly from `main`).
 | [Sub][179]                       | ✅             | ✅           |
 | [Sum][180]                       | ✅             | ✅           |
 | [SVMRegressor][207]              | ✅             | ✅           |
+| [SwiGLU][211]                    | ✅             | ✅           |
 | [Swish][203]                     | ✅             | ✅           |
 | [Tan][181]                       | ✅             | ✅           |
 | [Tanh][182]                      | ✅             | ✅           |
@@ -451,6 +452,7 @@ the generated model's fixed output rank.
 [208]: https://onnx.ai/onnx/operators/onnx_aionnxml_OneHotEncoder.html "ONNX OneHotEncoder"
 [209]: https://onnx.ai/onnx/operators/onnx__CumProd.html "ONNX CumProd"
 [210]: https://onnx.ai/onnx/operators/onnx__ImageScaler.html "ONNX ImageScaler"
+[211]: https://onnx.ai/onnx/operators/onnx__SwiGLU.html "ONNX SwiGLU"
 
 ## Pattern Coalescing
 

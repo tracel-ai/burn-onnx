@@ -67,6 +67,7 @@ MIN_OPSET = {
     "PRelu": 1,
     "ThresholdedRelu": 10,
     "Swish": 24,
+    "SwiGLU": 28,
     # Comparison
     "Equal": 1,
     "Greater": 1,
@@ -155,6 +156,7 @@ MIN_OPSET = {
     "GroupNormalization": 18,
     "LpNormalization": 1,
     "MeanVarianceNormalization": 9,
+    "RMSNormalization": 23,
     "LRN": 1,
     # Utility
     "Dropout": 1,
