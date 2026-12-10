@@ -147,6 +147,7 @@ pub mod reduce;
 pub mod relu;
 pub mod reshape;
 pub mod resize;
+pub mod reverse_sequence;
 pub mod rms_norm;
 pub mod rnn;
 pub mod round;

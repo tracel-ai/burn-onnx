@@ -343,6 +343,7 @@ impl_node_codegen_dispatch! {
     OneHot,
     Pow,
     Mod,
+    ReverseSequence,
     Trilu,
 
     // Bitwise ops

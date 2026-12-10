@@ -746,6 +746,10 @@ impl ProcessorRegistry {
             Box::new(crate::node::modulo::ModuloProcessor),
         );
         registry.register(
+            NodeType::ReverseSequence,
+            Box::new(crate::node::reverse_sequence::ReverseSequenceProcessor),
+        );
+        registry.register(
             NodeType::Trilu,
             Box::new(crate::node::trilu::TriluProcessor),
         );

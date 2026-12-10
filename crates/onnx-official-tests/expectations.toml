@@ -4638,12 +4638,10 @@ status = "skip-compile"
 reason = "Burn Resize supports only asymmetric/floor and half_pixel/round_prefer_ceil nearest presets; this ONNX combination is unsupported"
 
 [test_reversesequence_batch]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): ReverseSequence (node 'reversesequence1')"
+status = "pass"
 
 [test_reversesequence_time]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): ReverseSequence (node 'reversesequence1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis0]
 status = "pass"

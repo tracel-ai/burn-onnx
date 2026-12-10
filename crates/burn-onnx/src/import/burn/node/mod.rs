@@ -154,6 +154,7 @@ pub(crate) mod reduce;
 pub(crate) mod relu;
 pub(crate) mod reshape;
 pub(crate) mod resize;
+pub(crate) mod reverse_sequence;
 pub(crate) mod rms_norm;
 pub(crate) mod rnn;
 pub(crate) mod round;
