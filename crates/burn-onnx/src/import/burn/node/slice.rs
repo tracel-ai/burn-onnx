@@ -143,9 +143,7 @@ fn generate_tensor_slice(
                 (&start_arg.ty, &end_arg.ty),
                 (ArgType::Tensor(_), ArgType::Tensor(_))
             ) {
-                return generate_runtime_bounds_slice(
-                    node, start_arg, end_arg, rank, scope, &input, output,
-                );
+                return generate_runtime_bounds_slice(node, rank, scope, &input, output);
             } else if matches!(
                 (&start_arg.ty, &end_arg.ty),
                 (
@@ -296,33 +294,7 @@ fn generate_tensor_slice(
                     }
                 }
                 ArgType::Tensor(_) => {
-                    // Static start, 1D tensor end
-                    let end_name = arg_to_ident(end_arg);
-
-                    // Generate code to extract values from end tensor
-                    let end_data_var = quote! { end_data };
-                    let end_vec_var = quote! { end_vec };
-
-                    // Build ranges for each dimension
-                    let range_exprs: Vec<_> = (0..rank)
-                        .map(|i| {
-                            let idx = proc_macro2::Literal::usize_unsuffixed(i);
-                            if i < starts.len() {
-                                let start = Literal::i64_suffixed(starts[i]);
-                                quote! {
-                                    #start as usize..#end_vec_var[#idx] as usize
-                                }
-                            } else {
-                                quote! { .. }
-                            }
-                        })
-                        .collect();
-
-                    return quote! {
-                        let #end_data_var = #end_name.to_data();
-                        let #end_vec_var: alloc::vec::Vec<i64> = #end_data_var.iter::<i64>().collect();
-                        let #output = #input.slice(s![#(#range_exprs),*]);
-                    };
+                    return generate_runtime_bounds_slice(node, rank, scope, &input, output);
                 }
                 ArgType::ScalarNative(_) | ArgType::ScalarTensor(_) => {
                     // Static start, scalar end
@@ -380,33 +352,7 @@ fn generate_tensor_slice(
                     }
                 }
                 ArgType::Tensor(_) => {
-                    // 1D tensor start, static end
-                    let start_name = arg_to_ident(start_arg);
-
-                    // Generate code to extract values from start tensor
-                    let start_data_var = quote! { start_data };
-                    let start_vec_var = quote! { start_vec };
-
-                    // Build ranges for each dimension
-                    let range_exprs: Vec<_> = (0..rank)
-                        .map(|i| {
-                            let idx = proc_macro2::Literal::usize_unsuffixed(i);
-                            if i < ends.len() {
-                                let end = Literal::i64_suffixed(ends[i]);
-                                quote! {
-                                    #start_vec_var[#idx] as usize..#end as usize
-                                }
-                            } else {
-                                quote! { .. }
-                            }
-                        })
-                        .collect();
-
-                    return quote! {
-                        let #start_data_var = #start_name.to_data();
-                        let #start_vec_var: alloc::vec::Vec<i64> = #start_data_var.iter::<i64>().collect();
-                        let #output = #input.slice(s![#(#range_exprs),*]);
-                    };
+                    return generate_runtime_bounds_slice(node, rank, scope, &input, output);
                 }
                 ArgType::ScalarNative(_) | ArgType::ScalarTensor(_) => {
                     panic!("Unsupported runtime start type for slice")
@@ -540,39 +486,36 @@ fn generate_runtime_dim_slice(
     }
 }
 
-/// Whether `starts` and `ends` are both runtime 1-D tensors, the case
-/// `generate_runtime_bounds_slice` handles.
+/// Whether `generate_runtime_bounds_slice` handles this node: at least one of
+/// `starts` / `ends` is a runtime 1-D tensor and the other is too, or is static.
 fn has_runtime_tensor_bounds(node: &onnx_ir::slice::SliceNode) -> bool {
-    match (&node.config.starts, &node.config.ends) {
-        (
-            onnx_ir::slice::SliceInput::Runtime(start_ref),
-            onnx_ir::slice::SliceInput::Runtime(end_ref),
-        ) => matches!(
-            (
-                &node.inputs[start_ref.input_index].ty,
-                &node.inputs[end_ref.input_index].ty
-            ),
-            (ArgType::Tensor(_), ArgType::Tensor(_))
-        ),
-        _ => false,
-    }
+    let is_static =
+        |bound: &onnx_ir::slice::SliceInput| matches!(bound, onnx_ir::slice::SliceInput::Static(_));
+    let is_tensor = |bound: &onnx_ir::slice::SliceInput| match bound {
+        onnx_ir::slice::SliceInput::Runtime(bound_ref) => {
+            matches!(node.inputs[bound_ref.input_index].ty, ArgType::Tensor(_))
+        }
+        onnx_ir::slice::SliceInput::Static(_) => false,
+    };
+    let (starts, ends) = (&node.config.starts, &node.config.ends);
+    (is_tensor(starts) && (is_tensor(ends) || is_static(ends)))
+        || (is_static(starts) && is_tensor(ends))
 }
 
-/// Slice with `starts` and `ends` read from runtime tensors. `axes` and
+/// Slice with `starts`, `ends` or both read from runtime tensors. `axes` and
 /// `steps` may be static, runtime or absent, so every bound is resolved
 /// against the input's dims at runtime, with the same clamping as
-/// `slice_bounds`.
+/// `slice_bounds`. Clamping in `i64` also keeps an `i64::MAX` end from wrapping
+/// as an `isize` on 32-bit targets.
 fn generate_runtime_bounds_slice(
     node: &onnx_ir::slice::SliceNode,
-    start_arg: &Argument,
-    end_arg: &Argument,
     rank: usize,
     scope: &mut ScopeAtPosition<'_>,
     input: &TokenStream,
     output: &proc_macro2::Ident,
 ) -> TokenStream {
-    let starts = arg_to_ident(start_arg);
-    let ends = arg_to_ident(end_arg);
+    let starts = runtime_i64_vec(node, &node.config.starts, scope);
+    let ends = runtime_i64_vec(node, &node.config.ends, scope);
     let rank_lit = Literal::usize_unsuffixed(rank);
     let rank_i64 = Literal::i64_suffixed(rank as i64);
 
@@ -590,8 +533,8 @@ fn generate_runtime_bounds_slice(
         let #output = {
             let slice_input = #input;
             let slice_dims = slice_input.dims();
-            let slice_starts: alloc::vec::Vec<i64> = #starts.to_data().iter::<i64>().collect();
-            let slice_ends: alloc::vec::Vec<i64> = #ends.to_data().iter::<i64>().collect();
+            let slice_starts: alloc::vec::Vec<i64> = #starts;
+            let slice_ends: alloc::vec::Vec<i64> = #ends;
             let slice_axes: alloc::vec::Vec<i64> = #axes;
             let slice_steps: alloc::vec::Vec<i64> = #steps;
             let mut slices = [burn::tensor::Slice::full(); #rank_lit];
@@ -618,8 +561,8 @@ fn generate_runtime_bounds_slice(
     }
 }
 
-/// An `alloc::vec::Vec<i64>` expression for a static or runtime `axes` /
-/// `steps` parameter.
+/// An `alloc::vec::Vec<i64>` expression for a static or runtime Slice
+/// parameter.
 fn runtime_i64_vec(
     node: &onnx_ir::slice::SliceNode,
     param: &onnx_ir::slice::SliceInput,
@@ -1595,6 +1538,142 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, tensor: Tensor<2>, begin: [i64; 1]) -> Tensor<2> {
             let chunk = tensor.slice(s![begin[0].., ..]);
+            chunk
+        }
+        ");
+    }
+
+    #[test]
+    fn test_slice_runtime_start_i64_max_end_no_axes() {
+        let config = SliceConfig {
+            starts: SliceInput::Runtime(RuntimeInputRef {
+                name: "begin".to_string(),
+                input_index: 1,
+            }),
+            ends: SliceInput::Static(vec![i64::MAX, 5]),
+            axes: None,
+            steps: None,
+        };
+        let node = SliceNodeBuilder::new("slice1")
+            .input_tensor("tensor", 3, DType::F32)
+            .input_shape("begin", 2)
+            .output_tensor("chunk", 3, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, tensor: Tensor<3>, begin: [i64; 2]) -> Tensor<3> {
+            let chunk = tensor.slice(s![begin[0].., begin[1]..5, ..]);
+            chunk
+        }
+        ");
+    }
+
+    #[test]
+    fn test_slice_runtime_tensor_start_static_end() {
+        let config = SliceConfig {
+            starts: SliceInput::Runtime(RuntimeInputRef {
+                name: "begin".to_string(),
+                input_index: 1,
+            }),
+            ends: SliceInput::Static(vec![i64::MAX]),
+            axes: Some(SliceInput::Static(vec![2])),
+            steps: Some(SliceInput::Static(vec![1])),
+        };
+        let node = SliceNodeBuilder::new("slice1")
+            .input_tensor("tensor", 3, DType::F32)
+            .input_tensor_shape("begin", vec![1], DType::I64)
+            .output_tensor("chunk", 3, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, tensor: Tensor<3>, begin: Tensor<1, Int>) -> Tensor<3> {
+            let chunk = {
+                let slice_input = tensor;
+                let slice_dims = slice_input.dims();
+                let slice_starts: alloc::vec::Vec<i64> = begin.to_data().iter::<i64>().collect();
+                let slice_ends: alloc::vec::Vec<i64> = alloc::vec![9223372036854775807i64];
+                let slice_axes: alloc::vec::Vec<i64> = alloc::vec![2i64];
+                let slice_steps: alloc::vec::Vec<i64> = alloc::vec![1i64];
+                let mut slices = [burn::tensor::Slice::full(); 3];
+                for (i, &axis) in slice_axes.iter().enumerate() {
+                    let axis = (if axis < 0 { axis + 3i64 } else { axis }) as usize;
+                    let dim = slice_dims[axis] as i64;
+                    let resolve = |v: i64| if v < 0 { v.saturating_add(dim) } else { v };
+                    let step = slice_steps[i];
+                    let (lo, hi) = if dim == 0 {
+                        (0, 0)
+                    } else if step < 0 {
+                        let hi = resolve(slice_starts[i]).clamp(-1, dim - 1) + 1;
+                        ((resolve(slice_ends[i]).clamp(-1, dim - 1) + 1).min(hi), hi)
+                    } else {
+                        let lo = resolve(slice_starts[i]).clamp(0, dim);
+                        (lo, resolve(slice_ends[i]).clamp(0, dim).max(lo))
+                    };
+                    slices[axis] = burn::tensor::Slice::new(
+                        lo as isize,
+                        Some(hi as isize),
+                        step as isize,
+                    );
+                }
+                slice_input.slice(slices)
+            };
+            chunk
+        }
+        ");
+    }
+
+    #[test]
+    fn test_slice_static_start_runtime_tensor_end() {
+        let config = SliceConfig {
+            starts: SliceInput::Static(vec![1]),
+            ends: SliceInput::Runtime(RuntimeInputRef {
+                name: "finish".to_string(),
+                input_index: 1,
+            }),
+            axes: Some(SliceInput::Static(vec![2])),
+            steps: Some(SliceInput::Static(vec![1])),
+        };
+        let node = SliceNodeBuilder::new("slice1")
+            .input_tensor("tensor", 3, DType::F32)
+            .input_tensor_shape("finish", vec![1], DType::I64)
+            .output_tensor("chunk", 3, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, tensor: Tensor<3>, finish: Tensor<1, Int>) -> Tensor<3> {
+            let chunk = {
+                let slice_input = tensor;
+                let slice_dims = slice_input.dims();
+                let slice_starts: alloc::vec::Vec<i64> = alloc::vec![1i64];
+                let slice_ends: alloc::vec::Vec<i64> = finish.to_data().iter::<i64>().collect();
+                let slice_axes: alloc::vec::Vec<i64> = alloc::vec![2i64];
+                let slice_steps: alloc::vec::Vec<i64> = alloc::vec![1i64];
+                let mut slices = [burn::tensor::Slice::full(); 3];
+                for (i, &axis) in slice_axes.iter().enumerate() {
+                    let axis = (if axis < 0 { axis + 3i64 } else { axis }) as usize;
+                    let dim = slice_dims[axis] as i64;
+                    let resolve = |v: i64| if v < 0 { v.saturating_add(dim) } else { v };
+                    let step = slice_steps[i];
+                    let (lo, hi) = if dim == 0 {
+                        (0, 0)
+                    } else if step < 0 {
+                        let hi = resolve(slice_starts[i]).clamp(-1, dim - 1) + 1;
+                        ((resolve(slice_ends[i]).clamp(-1, dim - 1) + 1).min(hi), hi)
+                    } else {
+                        let lo = resolve(slice_starts[i]).clamp(0, dim);
+                        (lo, resolve(slice_ends[i]).clamp(0, dim).max(lo))
+                    };
+                    slices[axis] = burn::tensor::Slice::new(
+                        lo as isize,
+                        Some(hi as isize),
+                        step as isize,
+                    );
+                }
+                slice_input.slice(slices)
+            };
             chunk
         }
         ");
