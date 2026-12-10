@@ -7,7 +7,8 @@ include_models!(
     constant_of_shape_scalar_custom_value,
     constant_of_shape_tensor,
     constant_of_shape_shape_optimization,
-    constant_of_shape_with_constant_input
+    constant_of_shape_with_constant_input,
+    constant_of_shape_zero_dim
 );
 
 #[cfg(test)]
@@ -128,5 +129,24 @@ mod tests {
         assert_eq!(output.dims(), [2, 3, 4]);
         let expected = TensorData::from([[[1i64; 4]; 3]; 2]);
         output.to_data().assert_eq(&expected, true);
+    }
+
+    /// A zero-size dimension in the shape gives an empty tensor instead of a panic.
+    #[test]
+    fn constant_of_shape_zero_dim() {
+        let device = Default::default();
+        let model = constant_of_shape_zero_dim::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/constant_of_shape_zero_dim.bpk"),
+            &device,
+        );
+
+        let empty = model.forward([2, 0]);
+        assert_eq!(empty.dims(), [2, 0]);
+        assert_eq!(empty.dtype(), burn::tensor::DType::I32);
+
+        let filled = model.forward([2, 3]);
+        filled
+            .to_data()
+            .assert_eq(&TensorData::from([[7i32, 7, 7], [7, 7, 7]]), true);
     }
 }

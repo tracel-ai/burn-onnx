@@ -1603,8 +1603,7 @@ status = "skip-codegen"
 reason = "model contains 1 custom op(s) with no covering inference hook: - CausalConvWithState used by 1 node(s) Register hooks via ModelGen::register_custom_op."
 
 [test_causal_conv_with_state_kernel_size_one_expanded]
-status = "fail-compare"
-reason = "expanded graph broadcasts a zero-size past state (kernel_size 1); burn expand rejects a 0 target dim"
+status = "pass"
 
 [test_causal_conv_with_state_short_input_no_past_state]
 status = "skip-codegen"
@@ -1859,16 +1858,13 @@ status = "pass"
 status = "pass"
 
 [test_constantofshape_float_ones]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 3]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_constantofshape_int_shape_zero]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 1]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_constantofshape_int_zeros]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 2]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_conv_with_autopad_same]
 status = "pass"
