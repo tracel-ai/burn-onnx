@@ -2415,8 +2415,7 @@ status = "pass"
 status = "pass"
 
 [test_gelu_default_2_expanded]
-status = "skip-compile"
-reason = "the trait bound `burn::Tensor<3>: ElementConversion` is not satisfied: the trait `ElementConversion` is not implemented for `burn::Tensor<3>`"
+status = "pass"
 
 [test_gelu_tanh_1]
 status = "pass"
@@ -2428,8 +2427,7 @@ status = "pass"
 status = "pass"
 
 [test_gelu_tanh_2_expanded]
-status = "skip-compile"
-reason = "the trait bound `burn::Tensor<3>: ElementConversion` is not satisfied: the trait `ElementConversion` is not implemented for `burn::Tensor<3>`"
+status = "pass"
 
 [test_gemm_all_attributes]
 status = "pass"
