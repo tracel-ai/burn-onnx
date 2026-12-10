@@ -107,26 +107,20 @@ impl NodeCodegen for onnx_ir::node::constant_of_shape::ConstantOfShapeNode {
                         }
                     }
                 } else {
-                    // Use from_data with reshape and expand to ensure correct dtype
+                    // `full` with an explicit dtype; unlike `expand`, it accepts zero-size dims
                     let dtype_tokens = tensor.dtype.to_tokens();
-                    // Create shape of ones for reshape: [1, 1, ..., 1] with tensor.rank dimensions
-                    let ones: Vec<_> = (0..tensor.rank).map(|_| quote! { 1 }).collect();
-
-                    // Create tensor with explicit dtype, reshape to correct rank, then expand
                     if tensor.dtype.is_float() {
                         quote! {
-                            let #output = Tensor::<1>::from_data(
-                                burn::tensor::TensorData::from([#value as f64]),
-                                (self.device(), #dtype_tokens)
-                            ).reshape([#(#ones),*]).expand(#shape_expr);
+                            let #output = Tensor::<#output_rank>::full(
+                                #shape_expr, #value as f64, (self.device(), #dtype_tokens)
+                            );
                         }
                     } else {
                         // Int types
                         quote! {
-                            let #output = Tensor::<1, Int>::from_data(
-                                burn::tensor::TensorData::from([#value as i64]),
-                                (self.device(), #dtype_tokens)
-                            ).reshape([#(#ones),*]).expand(#shape_expr);
+                            let #output = Tensor::<#output_rank, Int>::full(
+                                #shape_expr, #value as i64, (self.device(), #dtype_tokens)
+                            );
                         }
                     }
                 }
@@ -292,13 +286,12 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, target_shape: [i64; 3]) -> Tensor<3> {
             let filled = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([1.5f32 as f64]),
-                    (self.device(), burn::tensor::DType::F32),
-                )
-                .reshape([1, 1, 1])
-                .expand([2usize, 3usize, 4usize]);
+                3,
+            >::full(
+                [2usize, 3usize, 4usize],
+                1.5f32 as f64,
+                (self.device(), burn::tensor::DType::F32),
+            );
             filled
         }
         ");
@@ -319,13 +312,12 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, dims: [i64; 2]) -> Tensor<2> {
             let matrix = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([0.5f64 as f64]),
-                    (self.device(), burn::tensor::DType::F64),
-                )
-                .reshape([1, 1])
-                .expand([10usize, 20usize]);
+                2,
+            >::full(
+                [10usize, 20usize],
+                0.5f64 as f64,
+                (self.device(), burn::tensor::DType::F64),
+            );
             matrix
         }
         ");
@@ -346,14 +338,9 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, size: [i64; 2]) -> Tensor<2, Int> {
             let grid = Tensor::<
-                1,
+                2,
                 Int,
-            >::from_data(
-                    burn::tensor::TensorData::from([7i32 as i64]),
-                    (self.device(), burn::tensor::DType::I32),
-                )
-                .reshape([1, 1])
-                .expand([5usize, 5usize]);
+            >::full([5usize, 5usize], 7i32 as i64, (self.device(), burn::tensor::DType::I32));
             grid
         }
         ");
@@ -376,12 +363,7 @@ mod tests {
             let vector = Tensor::<
                 1,
                 Int,
-            >::from_data(
-                    burn::tensor::TensorData::from([100i64 as i64]),
-                    (self.device(), burn::tensor::DType::I64),
-                )
-                .reshape([1])
-                .expand([8usize]);
+            >::full([8usize], 100i64 as i64, (self.device(), burn::tensor::DType::I64));
             vector
         }
         ");
@@ -442,13 +424,8 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, size: [i64; 2]) -> Tensor<2> {
             let zeros = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([0.0f32 as f64]),
-                    (self.device(), burn::tensor::DType::F32),
-                )
-                .reshape([1, 1])
-                .expand([2usize, 2usize]);
+                2,
+            >::full([2usize, 2usize], 0.0f32 as f64, (self.device(), burn::tensor::DType::F32));
             zeros
         }
         ");
@@ -474,13 +451,8 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, dynamic_shape: [i64; 3]) -> Tensor<3> {
             let tensor = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([2.5f32 as f64]),
-                    (self.device(), burn::tensor::DType::F32),
-                )
-                .reshape([1, 1, 1])
-                .expand(dynamic_shape);
+                3,
+            >::full(dynamic_shape, 2.5f32 as f64, (self.device(), burn::tensor::DType::F32));
             tensor
         }
         ");
@@ -504,14 +476,9 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, shape_param: [i64; 2]) -> Tensor<2, Int> {
             let data = Tensor::<
-                1,
+                2,
                 Int,
-            >::from_data(
-                    burn::tensor::TensorData::from([255i64 as i64]),
-                    (self.device(), burn::tensor::DType::I64),
-                )
-                .reshape([1, 1])
-                .expand(shape_param);
+            >::full(shape_param, 255i64 as i64, (self.device(), burn::tensor::DType::I64));
             data
         }
         ");
@@ -581,13 +548,8 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, runtime_shape: [i64; 3]) -> Tensor<3> {
             let zeros = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([0.0f32 as f64]),
-                    (self.device(), burn::tensor::DType::F32),
-                )
-                .reshape([1, 1, 1])
-                .expand(runtime_shape);
+                3,
+            >::full(runtime_shape, 0.0f32 as f64, (self.device(), burn::tensor::DType::F32));
             zeros
         }
         ");
@@ -736,13 +698,9 @@ mod tests {
         assert_snapshot!(code, @r#"
         pub fn forward(&self, dynamic_shape: Tensor<1, Int>) -> Tensor<3> {
             let tensor = Tensor::<
-                1,
-            >::from_data(
-                    burn::tensor::TensorData::from([2.5f32 as f64]),
-                    (self.device(), burn::tensor::DType::F32),
-                )
-                .reshape([1, 1, 1])
-                .expand({
+                3,
+            >::full(
+                {
                     let values = dynamic_shape
                         .to_data()
                         .convert::<i64>()
@@ -753,7 +711,10 @@ mod tests {
                             .expect("ConstantOfShape dimensions must be nonnegative")
                     });
                     shape
-                });
+                },
+                2.5f32 as f64,
+                (self.device(), burn::tensor::DType::F32),
+            );
             tensor
         }
         "#);

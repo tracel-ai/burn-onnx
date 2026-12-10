@@ -1,5 +1,5 @@
 use crate::include_models;
-include_models!(relu);
+include_models!(relu, relu_scalar);
 
 #[cfg(test)]
 mod tests {
@@ -27,5 +27,27 @@ mod tests {
         ]);
 
         output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn relu_scalar() {
+        use half::f16;
+        let model = relu_scalar::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/relu_scalar.bpk"),
+            &Device::default(),
+        );
+
+        assert_eq!(
+            model.forward(1.5, f16::from_f32(2.5), 3),
+            (1.5, f16::from_f32(2.5), 3)
+        );
+        assert_eq!(
+            model.forward(-1.5, f16::from_f32(-2.5), -3),
+            (0.0, f16::ZERO, 0)
+        );
+
+        // NaN propagates, as in ReferenceEvaluator
+        let (a, b, _) = model.forward(f32::NAN, f16::NAN, 0);
+        assert!(a.is_nan() && b.is_nan());
     }
 }

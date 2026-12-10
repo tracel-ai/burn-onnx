@@ -67,6 +67,7 @@ MIN_OPSET = {
     "PRelu": 1,
     "ThresholdedRelu": 10,
     "Swish": 24,
+    "SwiGLU": 28,
     # Comparison
     "Equal": 1,
     "Greater": 1,
@@ -155,6 +156,7 @@ MIN_OPSET = {
     "GroupNormalization": 18,
     "LpNormalization": 1,
     "MeanVarianceNormalization": 9,
+    "RMSNormalization": 23,
     "LRN": 1,
     # Utility
     "Dropout": 1,
@@ -173,6 +175,7 @@ MIN_OPSET = {
     "DequantizeLinear": 10,
     "Where": 9,
     "NonZero": 9,
+    "CenterCropPad": 18,
     "Compress": 9,
     "Constant": 1,
     "ConstantOfShape": 9,
@@ -180,6 +183,7 @@ MIN_OPSET = {
     "TopK": 1,
     "IsInf": 10,
     "IsNaN": 9,
+    "ReverseSequence": 10,
     "Trilu": 14,
     "CumProd": 26,
     "CumSum": 11,

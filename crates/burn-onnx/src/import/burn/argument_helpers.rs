@@ -120,6 +120,41 @@ pub fn on_device_to_native(input: TokenStream, dtype: &DType) -> TokenStream {
     quote! { (#input)#cast }
 }
 
+/// Convert a native scalar expression from one dtype to another, with the semantics of
+/// ONNX Cast. `as` alone does not cover bool targets, bool to float, or the half types.
+pub fn cast_native_scalar(value: TokenStream, from: &DType, to: &DType) -> TokenStream {
+    let is_half = |dtype: &DType| matches!(dtype, DType::F16 | DType::BF16);
+    let to_ty = scalar_type_tokens(to);
+
+    if from == to || (from.is_bool() && to.is_bool()) {
+        return value;
+    }
+    if to.is_bool() {
+        return if is_half(from) {
+            let from_ty = scalar_type_tokens(from);
+            quote! { #value != #from_ty::ZERO }
+        } else if from.is_float() {
+            quote! { #value != 0.0 }
+        } else {
+            quote! { #value != 0 }
+        };
+    }
+
+    let (value, value_is_f64) = if is_half(from) {
+        (quote! { #value.to_f64() }, true)
+    } else if from.is_bool() && to.is_float() {
+        (quote! { #value as u8 }, false)
+    } else {
+        (value, *from == DType::F64)
+    };
+    match (is_half(to), value_is_f64) {
+        (true, true) => quote! { #to_ty::from_f64(#value) },
+        (true, false) => quote! { #to_ty::from_f64(#value as f64) },
+        (false, true) if *to == DType::F64 => value,
+        (false, _) => quote! { #value as #to_ty },
+    }
+}
+
 /// Native `i64` expression for a scalar input, for the shape-arithmetic paths
 /// where every value is converted to i64. A `ScalarTensor` lives on device, so
 /// it is read back rather than named directly.

@@ -2,7 +2,7 @@
 //!
 //! **ONNX Spec**: Opset 1+
 //!
-//! The Max operation computes element-wise maximum of two or more tensors.
+//! The Max operation computes element-wise maximum of one or more tensors.
 //! Supports standard ONNX broadcasting semantics.
 
 use onnx_ir_derive::NodeBuilder;
@@ -31,7 +31,7 @@ impl NodeProcessor for MaxProcessor {
         NodeSpec {
             min_opset: 1,
             max_opset: None,
-            inputs: InputSpec::Exact(2),
+            inputs: InputSpec::AtLeast(1),
             outputs: OutputSpec::Exact(1),
         }
     }
@@ -42,7 +42,6 @@ impl NodeProcessor for MaxProcessor {
         _opset: usize,
         _output_preferences: &OutputPreferences,
     ) -> Result<(), ProcessError> {
-        // TODO: Max supports variadic inputs (2+ inputs) per ONNX spec, not just 2
         same_as_input_broadcast(node);
         Ok(())
     }

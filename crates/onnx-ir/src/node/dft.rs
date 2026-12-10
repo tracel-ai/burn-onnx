@@ -14,8 +14,9 @@
 //! - Forward real DFT with `onesided=0`: rfft + conjugate symmetry reconstruction
 //! - Complex input: maps to `burn::tensor::signal::cfft`
 //! - Inverse DFT: maps to `burn::tensor::signal::ifft`
+//! - Inverse DFT with `onesided=1` (IRFFT): maps to `burn::tensor::signal::irfft`
 //!
-//! Not supported: `onesided=1` together with complex input or `inverse=1`.
+//! `onesided=1` takes a real input for the forward transform and a complex one for the inverse.
 //!
 //! The opset 20 `axis` input may be a runtime value (e.g. a graph input). It is then read at
 //! run time and normalized against the input rank, which is always static.
@@ -198,12 +199,13 @@ impl NodeProcessor for DftProcessor {
             .transpose()?
             .unwrap_or(false);
 
-        // ONNX forbids onesided output for complex input; onesided with inverse=1 is
-        // not implemented.
-        if onesided && (inverse || !is_real_input) {
-            return Err(ProcessError::Custom(
-                "DFT: onesided output requires a real input and a forward transform".to_string(),
-            ));
+        // Onesided: the forward transform (RFFT) takes a real input, the inverse one (IRFFT)
+        // a complex input.
+        if onesided && inverse == is_real_input {
+            return Err(ProcessError::Custom(format!(
+                "DFT: onesided={onesided} with inverse={inverse} requires a {} input",
+                if inverse { "complex" } else { "real" }
+            )));
         }
 
         // Resolve axis (default is -2, i.e. last signal dimension)
@@ -218,20 +220,24 @@ impl NodeProcessor for DftProcessor {
             _ => None,
         };
 
-        // Output is always complex: same shape but last dim = 2
+        // Output has the same shape but last dim = 2 (complex), or 1 (real) for IRFFT.
         // The signal axis uses dft_length if provided, otherwise the input dimension.
-        // If onesided, the signal axis dimension becomes floor(N/2) + 1.
+        // For RFFT, the signal axis dimension becomes floor(N/2) + 1. For IRFFT, the input
+        // is onesided and the signal axis defaults to 2 * (N - 1).
+        let is_irfft = onesided && inverse;
         let out_rank = input_tensor.rank;
         let out_static_shape = if let Some(shape) = &input_tensor.static_shape {
             let mut out_shape = shape.clone();
-            // Last dim is always 2 (complex output)
             if let Some(last) = out_shape.last_mut() {
-                *last = Some(2);
+                *last = Some(if is_irfft { 1 } else { 2 });
             }
 
             // Length of the transformed axis given its input length: dft_length if provided,
-            // otherwise the input dim, halved (+1) when onesided.
+            // otherwise derived from the input dim.
             let transformed = |dim: Option<usize>| {
+                if is_irfft {
+                    return static_dft_length.or(dim.map(|n| 2 * n.saturating_sub(1)));
+                }
                 static_dft_length
                     .or(dim)
                     .map(|n| if onesided { n / 2 + 1 } else { n })
@@ -526,6 +532,43 @@ mod tests {
 
         let result = DftProcessor.infer_types(&mut node, 17, &OutputPreferences::new());
         assert!(result.unwrap_err().to_string().contains("onesided"));
+    }
+
+    #[test]
+    fn test_dft_irfft_shape() {
+        for (dft_length, expected) in [(None, 18), (Some(19), 19)] {
+            let mut builder = TestNodeBuilder::new(NodeType::Dft, "test_dft")
+                .input_tensor_f32("input", 3, Some(vec![1, 10, 2]))
+                .output_tensor_f32("output", 0, None)
+                .attr_int("inverse", 1)
+                .attr_int("onesided", 1);
+            if let Some(n) = dft_length {
+                builder = builder.input_tensor_i64_data("dft_length", vec![n], vec![]);
+            }
+            let mut node = builder.build_with_graph_data(17);
+            DftProcessor
+                .infer_types(&mut node, 17, &OutputPreferences::new())
+                .unwrap();
+            match &node.outputs[0].ty {
+                ArgType::Tensor(t) => {
+                    assert_eq!(t.static_shape, Some(vec![Some(1), Some(expected), Some(1)]));
+                }
+                _ => panic!("Expected Tensor output"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_dft_irfft_real_input_rejected() {
+        let mut node = TestNodeBuilder::new(NodeType::Dft, "test_dft")
+            .input_tensor_f32("input", 3, Some(vec![1, 10, 1]))
+            .output_tensor_f32("output", 0, None)
+            .attr_int("inverse", 1)
+            .attr_int("onesided", 1)
+            .build();
+
+        let result = DftProcessor.infer_types(&mut node, 17, &OutputPreferences::new());
+        assert!(result.unwrap_err().to_string().contains("complex input"));
     }
 
     #[test]

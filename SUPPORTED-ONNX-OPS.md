@@ -12,6 +12,10 @@ Every supported operator handles all ONNX opset versions it exists in (1 through
 as `com.microsoft`, can still be imported by registering a custom op hook; see
 [Custom Operators](README.md#custom-operators).
 
+For per-test results against the official ONNX backend tests, compared with other ONNX backends,
+see the [ONNX Backend Scoreboard](https://onnx.ai/backend-scoreboard/index_dev.html) (updated
+nightly from `main`).
+
 | ONNX OP                          | Import Support | Burn Support |
 |----------------------------------|:--------------:|:------------:|
 | [Abs][1]                         | ✅             | ✅           |
@@ -42,7 +46,7 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 | [CastLike][23]                   | ✅             | ✅           |
 | [Ceil][24]                       | ✅             | ✅           |
 | [Celu][25]                       | ✅             | ✅           |
-| [CenterCropPad][26]              | ❌             | ❌           |
+| [CenterCropPad][26]              | ✅             | ✅           |
 | [Clip][27]                       | ✅             | ✅           |
 | [Col2Im][28]                     | ✅             | ✅           |
 | [Compress][29]                   | ✅             | ✅           |
@@ -150,7 +154,7 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 | [QLinearConv][123]               | ✅             | ✅           |
 | [QLinearMatMul][124]             | ✅             | ✅           |
 | [QuantizeLinear][125]            | ✅             | ✅           |
-| [RMSNormalization][198]          | ❌             | ❌           |
+| [RMSNormalization][198]          | ✅             | ✅           |
 | [RNN][145]                       | ✅             | ✅           |
 | [RandomNormal][126]              | ✅             | ✅           |
 | [RandomNormalLike][127]          | ✅             | ✅           |
@@ -171,7 +175,7 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 | [Relu][141]                      | ✅             | ✅           |
 | [Reshape][142]                   | ✅             | ✅           |
 | [Resize][143]                    | ✅             | ✅           |
-| [ReverseSequence][144]           | ❌             | ❌           |
+| [ReverseSequence][144]           | ✅             | ✅           |
 | [RoiAlign][146]                  | ❌             | ❌           |
 | [RotaryEmbedding][200]           | ❌             | ❌           |
 | [Round][147]                     | ✅             | ✅           |
@@ -212,6 +216,7 @@ as `com.microsoft`, can still be imported by registering a custom op hook; see
 | [Sub][179]                       | ✅             | ✅           |
 | [Sum][180]                       | ✅             | ✅           |
 | [SVMRegressor][207]              | ✅             | ✅           |
+| [SwiGLU][211]                    | ✅             | ✅           |
 | [Swish][203]                     | ✅             | ✅           |
 | [Tan][181]                       | ✅             | ✅           |
 | [Tanh][182]                      | ✅             | ✅           |
@@ -447,6 +452,7 @@ the generated model's fixed output rank.
 [208]: https://onnx.ai/onnx/operators/onnx_aionnxml_OneHotEncoder.html "ONNX OneHotEncoder"
 [209]: https://onnx.ai/onnx/operators/onnx__CumProd.html "ONNX CumProd"
 [210]: https://onnx.ai/onnx/operators/onnx__ImageScaler.html "ONNX ImageScaler"
+[211]: https://onnx.ai/onnx/operators/onnx__SwiGLU.html "ONNX SwiGLU"
 
 ## Pattern Coalescing
 

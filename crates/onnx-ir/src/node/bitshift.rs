@@ -5,13 +5,17 @@
 //! **ONNX Spec**: <https://onnx.ai/onnx/operators/onnx__BitShift.html>
 //!
 //! ## Type Constraints
-//! - T in (tensor(uint8), tensor(uint16), tensor(uint32), tensor(uint64))
+//! - T in (tensor(uint8), tensor(uint16), tensor(uint32), tensor(uint64)); opset 28 adds
+//!   tensor(int8), tensor(int16), tensor(int32), tensor(int64)
 //!
 //! ## Broadcasting
 //! This operator supports multidirectional (i.e., Numpy-style) broadcasting.
 //!
 //! ## Opset Versions
 //! - **Opset 11**: Initial version with left/right bitwise shift operations on unsigned integers
+//! - **Opset 28**: Signed integers (arithmetic right shift). A shift by a negative amount or by
+//!   at least the bit width gives the sign fill alone: 0, or -1 for a right shift of a negative
+//!   value
 //!
 //! ## Examples
 //! - If direction is "RIGHT", X = [1, 4], and Y = [1, 1], output Z = [0, 2]

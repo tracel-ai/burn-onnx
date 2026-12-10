@@ -265,6 +265,7 @@ impl_node_codegen_dispatch! {
     Softsign,
     ThresholdedRelu,
     Swish,
+    SwiGlu,
     Hardmax,
     ImageScaler,
     Shrink,
@@ -323,6 +324,7 @@ impl_node_codegen_dispatch! {
     InstanceNormalization,
     MeanVarianceNormalization,
     LpNormalization,
+    RMSNormalization,
 
     // Other ops
     Cast,
@@ -336,10 +338,12 @@ impl_node_codegen_dispatch! {
     ArgMin,
     TopK,
     NonZero,
+    CenterCropPad,
     Compress,
     OneHot,
     Pow,
     Mod,
+    ReverseSequence,
     Trilu,
 
     // Bitwise ops

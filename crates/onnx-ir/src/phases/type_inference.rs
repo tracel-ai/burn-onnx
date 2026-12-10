@@ -382,8 +382,8 @@ mod tests {
             },
             RawNode {
                 custom_identity: None,
-                node_type: NodeType::CenterCropPad,
-                name: "ccp1".to_string(),
+                node_type: NodeType::RegexFullMatch,
+                name: "regex1".to_string(),
                 inputs: vec![],
                 outputs: vec![],
                 attrs: Default::default(),
@@ -398,7 +398,7 @@ mod tests {
             ProcessError::UnsupportedOps(ops) => {
                 assert_eq!(ops.len(), 2);
                 assert!(ops[0].contains("ImageDecoder"));
-                assert!(ops[1].contains("CenterCropPad"));
+                assert!(ops[1].contains("RegexFullMatch"));
             }
             other => panic!("Expected UnsupportedOps, got: {other:?}"),
         }
@@ -407,6 +407,6 @@ mod tests {
         let msg = format!("{err}");
         assert!(msg.starts_with("Unsupported ONNX operation(s):"));
         assert!(msg.contains("ImageDecoder"));
-        assert!(msg.contains("CenterCropPad"));
+        assert!(msg.contains("RegexFullMatch"));
     }
 }

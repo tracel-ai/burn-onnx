@@ -371,6 +371,7 @@ define_node_enum! {
     GroupNormalization => group_norm::GroupNormalizationNode,
     MeanVarianceNormalization => mean_variance_normalization::MeanVarianceNormalizationNode,
     LpNormalization => lp_normalization::LpNormalizationNode,
+    RMSNormalization => rms_norm::RmsNormalizationNode,
 
     // DROPOUT & REGULARIZATION
     Dropout => dropout::DropoutNode,
@@ -416,7 +417,7 @@ define_node_enum! {
     // UNSUPPORTED / PLACEHOLDER OPERATIONS (not yet implemented in burn-onnx)
     AveragePool => unsupported::AveragePoolNode,
     BlackmanWindow => blackman_window::BlackmanWindowNode,
-    CenterCropPad => unsupported::CenterCropPadNode,
+    CenterCropPad => center_crop_pad::CenterCropPadNode,
     Col2Im => col2im::Col2ImNode,
     Compress => compress::CompressNode,
     ConcatFromSequence => unsupported::ConcatFromSequenceNode,
@@ -454,10 +455,9 @@ define_node_enum! {
     QLinearConv => quantized_conv::QLinearConvNode,
     QLinearMatMul => qlinear_matmul::QLinearMatMulNode,
     QuantizeLinear => quantize_linear::QuantizeLinearNode,
-    RMSNormalization => unsupported::RMSNormalizationNode,
     Rnn => rnn::RnnNode,
     RegexFullMatch => unsupported::RegexFullMatchNode,
-    ReverseSequence => unsupported::ReverseSequenceNode,
+    ReverseSequence => reverse_sequence::ReverseSequenceNode,
     RoiAlign => unsupported::RoiAlignNode,
     RotaryEmbedding => unsupported::RotaryEmbeddingNode,
     Scaler => scaler::ScalerNode,
@@ -478,6 +478,7 @@ define_node_enum! {
     StringSplit => unsupported::StringSplitNode,
     SVMRegressor => svmregressor::SVMRegressorNode,
     Swish => swish::SwishNode,
+    SwiGlu => swiglu::SwiGluNode,
     TensorScatter => unsupported::TensorScatterNode,
     TfIdfVectorizer => unsupported::TfIdfVectorizerNode,
 }

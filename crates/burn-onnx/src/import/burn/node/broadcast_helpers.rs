@@ -35,6 +35,36 @@ pub(crate) fn leading_broadcast(
     quote! { (#expr).unsqueeze_dims(&[#(#dims),*]) }
 }
 
+/// Folds three or more on-device operands of a variadic op (Max, Min) with the pairwise
+/// tensor method `method`, unsqueezing each operand to the widest rank first:
+/// `a.max_pair(b).max_pair(c)`.
+///
+/// A host operand (`Shape` or `ScalarNative`) is not supported; it yields a `compile_error!`
+/// naming `node` (e.g. `Max node 'max1'`) instead of crashing model generation.
+pub(crate) fn fold_on_device(
+    inputs: &[onnx_ir::ir::Argument],
+    scope: &mut crate::burn::scope::ScopeAtPosition<'_>,
+    method: TokenStream,
+    node: &str,
+) -> TokenStream {
+    if let Some(arg) = inputs.iter().find(|arg| !arg.ty.is_on_device()) {
+        let msg = format!(
+            "{node}: only tensor inputs are supported with {} inputs, got {:?} for '{}'",
+            inputs.len(),
+            arg.ty,
+            arg.name
+        );
+        return quote! { { compile_error!(#msg); unreachable!() } };
+    }
+    let rank = inputs.iter().map(|arg| arg.ty.rank()).max().unwrap_or(0);
+    let mut operands = inputs.iter().map(|arg| {
+        let value = scope.arg(arg);
+        leading_broadcast(quote! { #value }, arg.ty.rank(), rank)
+    });
+    let first = operands.next().expect("at least one input");
+    operands.fold(first, |acc, operand| quote! { #acc.#method(#operand) })
+}
+
 /// Materializes a `Shape` operand (`[i64; N]`) as an Int tensor of shape `[N]` with the dtype of
 /// the on-device Int operand `other_ty`, then prepends unit dims so its rank matches
 /// `other_ty.rank()`. `N` stays on the last axis, per ONNX trailing-axis broadcasting.

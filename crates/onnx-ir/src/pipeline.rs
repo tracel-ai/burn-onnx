@@ -31,9 +31,9 @@ use std::{fmt, fs::File, path::Path};
 use protobuf::Message;
 
 use crate::{
-    ir::{NodeType, OnnxGraph},
+    ir::{ArgType, NodeType, OnnxGraph},
     node::custom::{CustomOpInference, HookedCustomProcessor},
-    processor::ProcessError,
+    processor::{ProcessError, get_processor_registry},
     protos::ModelProto,
     registry::{ProcessorMethods, ProcessorRegistry},
 };
@@ -481,7 +481,7 @@ fn build_graph_with_options(
     shape_inputs: &[String],
 ) -> Result<OnnxGraph, Error> {
     let (opset_version, domain_opsets) = extract_opset_versions(model)?;
-    let graph_builder = build_graph_builder_from_proto(
+    let mut graph_builder = build_graph_builder_from_proto(
         &model.graph,
         opset_version,
         &domain_opsets,
@@ -491,11 +491,54 @@ fn build_graph_with_options(
         hooks,
         shape_inputs,
     )?;
+    use_native_shape_inputs(&mut graph_builder, hooks);
 
     log::debug!(" PHASE 6: Node Conversion (RawNode -> Node) ");
     graph_builder
         .convert_to_graph(opset_version)
         .map_err(Error::Processing)
+}
+
+/// Retype fixed-length int64 graph inputs to `Shape` when every reader asks for it
+/// through [`NodeProcessor::native_shape_inputs`](crate::processor::NodeProcessor::native_shape_inputs).
+///
+/// The generated `forward` has one type per input, so a single reader that needs a
+/// tensor keeps the input a tensor for all. Values captured by a subgraph are inputs
+/// of the enclosing node and count as readers too.
+fn use_native_shape_inputs(graph: &mut crate::ir::OnnxGraphBuilder, hooks: &PipelineHooks) {
+    let registry = get_processor_registry();
+    for graph_input in &mut graph.inputs {
+        let name = &graph_input.name;
+        let len = match &graph_input.ty {
+            ArgType::Tensor(t) if t.rank == 1 && t.dtype == burn_tensor::DType::I64 => t
+                .static_shape
+                .as_ref()
+                .and_then(|s| s.first().copied().flatten()),
+            _ => None,
+        };
+        let Some(len) = len else { continue };
+
+        let all_readers_agree = graph.outputs.iter().all(|o| &o.name != name)
+            && graph.nodes.iter().all(|node| {
+                let native = hooks
+                    .resolve(&node.node_type, registry)
+                    .native_shape_inputs();
+                node.inputs
+                    .iter()
+                    .enumerate()
+                    .all(|(i, input)| &input.name != name || native.contains(&i))
+            });
+        if !all_readers_agree {
+            continue;
+        }
+
+        for input in graph.nodes.iter_mut().flat_map(|n| &mut n.inputs) {
+            if &input.name == name {
+                input.ty = ArgType::Shape(len);
+            }
+        }
+        graph_input.ty = ArgType::Shape(len);
+    }
 }
 
 /// Build IR graph as OnnxGraphBuilder from ONNX GraphProto

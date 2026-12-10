@@ -227,6 +227,14 @@ pub trait NodeProcessor: Send + Sync {
         Ok(None)
     }
 
+    /// Indices of shape inputs this node would rather take as a native `[i64; N]`.
+    ///
+    /// A graph input becomes `ArgType::Shape` when every node reading it lists it here;
+    /// otherwise it stays a tensor, so the node must accept both.
+    fn native_shape_inputs(&self) -> &'static [usize] {
+        &[]
+    }
+
     /// Convert constant inputs to static values (embedded in config, unreferenced constants removed later)
     fn lift_constants(&self, _node: &mut RawNode, _opset: usize) -> Result<(), ProcessError> {
         Ok(())

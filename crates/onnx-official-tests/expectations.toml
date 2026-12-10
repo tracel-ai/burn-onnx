@@ -958,44 +958,44 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 21"
 
 [test_cast_FLOAT4E2M1_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_cast_FLOAT4E2M1_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_cast_FLOAT8E4M3FNUZ_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_cast_FLOAT8E4M3FNUZ_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_cast_FLOAT8E4M3FN_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_cast_FLOAT8E4M3FN_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_cast_FLOAT8E5M2FNUZ_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_cast_FLOAT8E5M2FNUZ_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_cast_FLOAT8E5M2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_cast_FLOAT8E5M2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_cast_FLOAT_to_BFLOAT16]
 status = "pass"
@@ -1043,60 +1043,64 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 21"
 
 [test_cast_INT2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_cast_INT2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_cast_INT2_to_INT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_cast_INT4_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_cast_INT4_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_cast_INT4_to_INT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_cast_UINT2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_cast_UINT2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_cast_UINT2_to_UINT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_cast_UINT4_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_cast_UINT4_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_cast_UINT4_to_UINT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_cast_e8m0_FLOAT16_to_FLOAT8E8M0]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=24) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_cast_e8m0_FLOAT8E8M0_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E8M0"
 
 [test_cast_e8m0_FLOAT8E8M0_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E8M0"
 
 [test_cast_e8m0_FLOAT_to_FLOAT8E8M0]
 status = "skip-codegen"
@@ -1162,17 +1166,20 @@ status = "pass"
 status = "pass"
 
 [test_castlike_FLOAT16_to_FLOAT4E2M1]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT16_to_FLOAT4E2M1_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 23"
 
 [test_castlike_FLOAT16_to_FLOAT8E4M3FN]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT16_to_FLOAT8E4M3FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT16_to_FLOAT8E4M3FNUZ_expanded]
 status = "skip-codegen"
@@ -1183,10 +1190,12 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=17) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_FLOAT16_to_FLOAT8E5M2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT16_to_FLOAT8E5M2FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT16_to_FLOAT8E5M2FNUZ_expanded]
 status = "skip-codegen"
@@ -1200,112 +1209,116 @@ reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=19)
 status = "pass"
 
 [test_castlike_FLOAT16_to_INT2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype INT2"
 
 [test_castlike_FLOAT16_to_INT2_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 26"
 
 [test_castlike_FLOAT16_to_INT4]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype INT4"
 
 [test_castlike_FLOAT16_to_INT4_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 22"
 
 [test_castlike_FLOAT16_to_UINT2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype UINT2"
 
 [test_castlike_FLOAT16_to_UINT2_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 25"
 
 [test_castlike_FLOAT16_to_UINT4]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype UINT4"
 
 [test_castlike_FLOAT16_to_UINT4_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 21"
 
 [test_castlike_FLOAT4E2M1_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT4E2M1_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT4E2M1_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT4E2M1_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT8E4M3FNUZ_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT8E4M3FNUZ_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT8E4M3FNUZ_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT8E4M3FNUZ_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT8E4M3FN_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT8E4M3FN_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT8E4M3FN_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT8E4M3FN_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT8E5M2FNUZ_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT8E5M2FNUZ_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT8E5M2FNUZ_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT8E5M2FNUZ_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT8E5M2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT8E5M2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT8E5M2_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT8E5M2_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT_to_BFLOAT16]
 status = "pass"
@@ -1326,17 +1339,20 @@ status = "pass"
 status = "pass"
 
 [test_castlike_FLOAT_to_FLOAT4E2M1]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT4E2M1"
 
 [test_castlike_FLOAT_to_FLOAT4E2M1_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 23"
 
 [test_castlike_FLOAT_to_FLOAT8E4M3FN]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_FLOAT_to_FLOAT8E4M3FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_FLOAT_to_FLOAT8E4M3FNUZ_expanded]
 status = "skip-codegen"
@@ -1347,10 +1363,12 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=17) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_FLOAT_to_FLOAT8E5M2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_FLOAT_to_FLOAT8E5M2FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_FLOAT_to_FLOAT8E5M2FNUZ_expanded]
 status = "skip-codegen"
@@ -1361,126 +1379,140 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=19) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_FLOAT_to_INT2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype INT2"
 
 [test_castlike_FLOAT_to_INT2_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 26"
 
 [test_castlike_FLOAT_to_INT4]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype INT4"
 
 [test_castlike_FLOAT_to_INT4_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 22"
 
 [test_castlike_FLOAT_to_UINT2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype UINT2"
 
 [test_castlike_FLOAT_to_UINT2_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 25"
 
 [test_castlike_FLOAT_to_UINT4]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype UINT4"
 
 [test_castlike_FLOAT_to_UINT4_expanded]
 status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': unsupported dtype: 21"
 
 [test_castlike_INT2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT2_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT2_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT2_to_INT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT2_to_INT8_expanded]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT2"
 
 [test_castlike_INT4_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_INT4_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_INT4_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_INT4_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_INT4_to_INT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_INT4_to_INT8_expanded]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype INT4"
 
 [test_castlike_UINT2_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT2_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT2_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT2_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT2_to_UINT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT2_to_UINT8_expanded]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT2"
 
 [test_castlike_UINT4_to_FLOAT]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_UINT4_to_FLOAT16]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_UINT4_to_FLOAT16_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found `f32`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_UINT4_to_FLOAT_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `f32`, found `Tensor<0>`"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_UINT4_to_UINT8]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_UINT4_to_UINT8_expanded]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'input': unsupported dtype UINT4"
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E4M3FN]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E4M3FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E4M3FNUZ_expanded]
 status = "skip-codegen"
@@ -1491,10 +1523,12 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=17) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E5M2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E5M2FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_no_saturate_FLOAT16_to_FLOAT8E5M2FNUZ_expanded]
 status = "skip-codegen"
@@ -1505,10 +1539,12 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=19) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E4M3FN]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FN"
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E4M3FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E4M3FNUZ"
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E4M3FNUZ_expanded]
 status = "skip-codegen"
@@ -1519,10 +1555,12 @@ status = "skip-codegen"
 reason = "Node 'cast1' (Cast): Invalid attribute 'to': Float8 dtype (type_id=17) is not supported. The saturate and round_mode attributes are float8-specific and are therefore also unsupported."
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2"
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2FNUZ]
-status = "pass"
+status = "skip-codegen"
+reason = "Graph input 'like': unsupported dtype FLOAT8E5M2FNUZ"
 
 [test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2FNUZ_expanded]
 status = "skip-codegen"
@@ -1565,8 +1603,7 @@ status = "skip-codegen"
 reason = "model contains 1 custom op(s) with no covering inference hook: - CausalConvWithState used by 1 node(s) Register hooks via ModelGen::register_custom_op."
 
 [test_causal_conv_with_state_kernel_size_one_expanded]
-status = "fail-compare"
-reason = "expanded graph broadcasts a zero-size past state (kernel_size 1); burn expand rejects a 0 target dim"
+status = "pass"
 
 [test_causal_conv_with_state_short_input_no_past_state]
 status = "skip-codegen"
@@ -1637,26 +1674,22 @@ status = "pass"
 status = "pass"
 
 [test_center_crop_pad_crop]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_and_pad]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_and_pad_expanded]
 status = "pass"
 
 [test_center_crop_pad_crop_axes_chw]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_axes_chw_expanded]
 status = "pass"
 
 [test_center_crop_pad_crop_axes_hwc]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_axes_hwc_expanded]
 status = "pass"
@@ -1665,15 +1698,13 @@ status = "pass"
 status = "pass"
 
 [test_center_crop_pad_crop_negative_axes_hwc]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_crop_negative_axes_hwc_expanded]
 status = "pass"
 
 [test_center_crop_pad_pad]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): CenterCropPad (node 'centercroppad1')"
+status = "pass"
 
 [test_center_crop_pad_pad_expanded]
 status = "pass"
@@ -1827,16 +1858,13 @@ status = "pass"
 status = "pass"
 
 [test_constantofshape_float_ones]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 3]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_constantofshape_int_shape_zero]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 1]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_constantofshape_int_zeros]
-status = "skip-compile"
-reason = "mismatched types: expected `[i64; 2]`, found `Tensor<1, Int>`"
+status = "pass"
 
 [test_conv_with_autopad_same]
 status = "pass"
@@ -2043,12 +2071,10 @@ status = "pass"
 status = "pass"
 
 [test_dft_irfft]
-status = "skip-codegen"
-reason = "Node 'dft1' (Dft): DFT: onesided output requires a real input and a forward transform"
+status = "pass"
 
 [test_dft_irfft_opset19]
-status = "skip-codegen"
-reason = "Node 'dft1' (Dft): DFT: onesided output requires a real input and a forward transform"
+status = "pass"
 
 [test_dft_opset19]
 # Expected near-zero bins come out at ~2.2e-5 (f32 Bluestein FFT rounding), above the
@@ -2183,12 +2209,12 @@ status = "pass"
 status = "pass"
 
 [test_equal_string]
-status = "skip-compile"
-reason = "mismatched types: expected `bool`, found `Tensor<0, Bool>`"
+status = "skip-codegen"
+reason = "Graph input 'x': String tensors not supported"
 
 [test_equal_string_broadcast]
-status = "skip-compile"
-reason = "mismatched types: expected `bool`, found `Tensor<0, Bool>`"
+status = "skip-codegen"
+reason = "Graph input 'x': String tensors not supported"
 
 [test_equal_uint16]
 status = "pass"
@@ -2377,8 +2403,7 @@ status = "pass"
 status = "pass"
 
 [test_gelu_default_2_expanded]
-status = "skip-compile"
-reason = "the trait bound `burn::Tensor<3>: ElementConversion` is not satisfied: the trait `ElementConversion` is not implemented for `burn::Tensor<3>`"
+status = "pass"
 
 [test_gelu_tanh_1]
 status = "pass"
@@ -2390,8 +2415,7 @@ status = "pass"
 status = "pass"
 
 [test_gelu_tanh_2_expanded]
-status = "skip-compile"
-reason = "the trait bound `burn::Tensor<3>: ElementConversion` is not satisfied: the trait `ElementConversion` is not implemented for `burn::Tensor<3>`"
+status = "pass"
 
 [test_gemm_all_attributes]
 status = "pass"
@@ -3330,8 +3354,7 @@ status = "pass"
 status = "pass"
 
 [test_max_example]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 3"
+status = "pass"
 
 [test_max_float16]
 status = "pass"
@@ -3355,8 +3378,7 @@ status = "pass"
 status = "pass"
 
 [test_max_one_input]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 1"
+status = "pass"
 
 [test_max_two_inputs]
 status = "pass"
@@ -3410,8 +3432,7 @@ status = "pass"
 status = "pass"
 
 [test_maxpool_2d_uint8]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<4>`, found `Tensor<4, Int>`"
+status = "pass"
 
 [test_maxpool_3d_default]
 status = "pass"
@@ -3452,8 +3473,7 @@ status = "pass"
 status = "pass"
 
 [test_min_example]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 3"
+status = "pass"
 
 [test_min_float16]
 status = "pass"
@@ -3477,8 +3497,7 @@ status = "pass"
 status = "pass"
 
 [test_min_one_input]
-status = "skip-codegen"
-reason = "Invalid input count: expected 2, got 1"
+status = "pass"
 
 [test_min_two_inputs]
 status = "pass"
@@ -3988,34 +4007,28 @@ status = "skip-codegen"
 reason = "Node 'quantizelinear1' (QuantizeLinear): QuantizeLinear: output dtype F32 is not supported yet"
 
 [test_range_bfloat16_type_positive_delta]
-status = "skip-compile"
-reason = "mismatched types: expected `bf16`, found floating-point number"
+status = "pass"
 
 [test_range_bfloat16_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "no method named `ceil` found for struct `bf16` in the current scope: method not found in `bf16`"
+status = "pass"
 
 [test_range_float16_type_positive_delta]
-status = "skip-compile"
-reason = "mismatched types: expected `f16`, found floating-point number"
+status = "pass"
 
 [test_range_float16_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "no method named `ceil` found for struct `half::f16` in the current scope: method not found in `half::f16`"
+status = "pass"
 
 [test_range_float_type_positive_delta]
 status = "pass"
 
 [test_range_float_type_positive_delta_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<_>`, found `f32`"
+status = "pass"
 
 [test_range_int32_type_negative_delta]
 status = "pass"
 
 [test_range_int32_type_negative_delta_expanded]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<_>`, found `f32`"
+status = "pass"
 
 [test_reciprocal]
 status = "pass"
@@ -4180,8 +4193,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_log_sum_exp_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_log_sum_exp_empty_set_expanded]
 status = "pass"
@@ -4232,8 +4244,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_max_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_max_keepdims_example]
 status = "pass"
@@ -4287,8 +4298,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_min_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_min_keepdims_example]
 status = "pass"
@@ -4621,142 +4631,121 @@ status = "skip-compile"
 reason = "Burn Resize supports only asymmetric/floor and half_pixel/round_prefer_ceil nearest presets; this ONNX combination is unsupported"
 
 [test_reversesequence_batch]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): ReverseSequence (node 'reversesequence1')"
+status = "pass"
 
 [test_reversesequence_time]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): ReverseSequence (node 'reversesequence1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis0]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis0_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis1_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis_negative_1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis_negative_1_expanded]
 status = "pass"
 
 [test_rms_normalization_2d_axis_negative_2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_2d_axis_negative_2_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis0_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis0_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis1_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis1_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis2_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis2_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_1_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_1_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_2_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_2_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_3d_axis_negative_3_epsilon]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_3d_axis_negative_3_epsilon_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis0]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis0_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis1_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis2_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis3]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis3_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_1]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_1_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_2]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_2_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_3]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_3_expanded]
 status = "pass"
 
 [test_rms_normalization_4d_axis_negative_4]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_4d_axis_negative_4_expanded]
 status = "pass"
 
 [test_rms_normalization_default_axis]
-status = "skip-codegen"
-reason = "Unsupported ONNX operation(s): RMSNormalization (node 'rmsnormalization1')"
+status = "pass"
 
 [test_rms_normalization_default_axis_expanded]
 status = "pass"

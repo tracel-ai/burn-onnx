@@ -265,7 +265,7 @@ impl NodeCodegen for onnx_ir::node::loop_node::LoopNode {
             }
         }
 
-        // Build output tuple: (loop-carried values, concatenated scan outputs)
+        // Build output tuple: (loop-carried values, stacked scan outputs)
         let output_names: Vec<_> = self.outputs.iter().map(arg_to_ident).collect();
 
         // Collect final values for outputs
@@ -281,15 +281,14 @@ impl NodeCodegen for onnx_ir::node::loop_node::LoopNode {
             output_values.push(quote! { #var_name });
         }
 
-        // Remaining outputs are concatenated scan outputs
+        // Remaining outputs are stacked scan outputs
         for (idx, scan_arg) in scan_out_args.iter().enumerate() {
             let collector = &scan_collectors[idx];
 
             // Handle scalar vs tensor scan outputs
             match &scan_arg.ty {
                 ArgType::ScalarNative(dtype) => {
-                    // Convert Vec<scalar> to 2D tensor with shape [N, 1]
-                    // ONNX spec: scan outputs from scalars get an added dimension
+                    // Vec<scalar> becomes a 1D tensor with shape [N].
                     // Use from_data with correct tensor kind to preserve dtype
                     let dtype_tokens = dtype.to_tokens();
 
@@ -311,14 +310,16 @@ impl NodeCodegen for onnx_ir::node::loop_node::LoopNode {
                     output_values.push(quote! {
                         {
                             let data = TensorData::from(#collector.as_slice());
-                            let len = #collector.len();
-                            let tensor1d = #tensor_creation;
-                            tensor1d.reshape([len, 1])
+                            #tensor_creation
                         }
                     });
                 }
-                ArgType::Tensor(_) | ArgType::ScalarTensor(_) => {
-                    // Concatenate tensors
+                ArgType::Tensor(_) => {
+                    // ONNX adds the iteration dimension in front
+                    output_values.push(quote! { Tensor::stack(#collector, 0) });
+                }
+                ArgType::ScalarTensor(_) => {
+                    // Already Tensor<1> with one element, so this gives shape [N]
                     output_values.push(quote! { Tensor::cat(#collector, 0) });
                 }
                 _ => panic!("Scan output must be scalar or tensor"),

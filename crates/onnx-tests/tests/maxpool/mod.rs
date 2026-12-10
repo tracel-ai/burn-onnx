@@ -6,6 +6,7 @@ include_models!(
     maxpool1d_dilation_opset10,
     maxpool1d_indices,
     maxpool2d_indices,
+    maxpool2d_int,
     maxpool2d_indices_same,
     maxpool2d_indices_ceil,
     maxpool1d_ceil_mode,
@@ -632,6 +633,65 @@ mod tests {
                 [[43.3333, 40.9167], [55.5833, 48.], [14.0833, 3.8333]],
             ]]),
             tolerance,
+        );
+    }
+
+    #[test]
+    fn maxpool2d_int() {
+        // Expected values from maxpool2d_int.py (onnx ReferenceEvaluator).
+        let device = Default::default();
+        let model = maxpool2d_int::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/maxpool2d_int.bpk"),
+            &device,
+        );
+        let xu = Tensor::<4, Int>::from_data(
+            TensorData::from([[
+                [
+                    [102u8, 179, 92, 14],
+                    [106, 71, 188, 20],
+                    [102, 121, 210, 214],
+                    [74, 202, 87, 116],
+                ],
+                [
+                    [99, 103, 151, 130],
+                    [149, 52, 1, 87],
+                    [235, 157, 37, 129],
+                    [191, 187, 20, 160],
+                ],
+            ]]),
+            (&device, DType::U8),
+        );
+        let xi = Tensor::<4, Int>::from_data(
+            TensorData::from([[
+                [
+                    [-53i8, -71, -107, -4],
+                    [-21, -40, -80, -38],
+                    [-70, -2, -87, -1],
+                    [-37, -69, -49, -114],
+                ],
+                [
+                    [-67, -67, -82, -67],
+                    [-78, -21, -74, -13],
+                    [-65, -8, -126, -28],
+                    [-78, -122, -108, -56],
+                ],
+            ]]),
+            (&device, DType::I8),
+        );
+
+        let (yu, yi, ii) = model.forward(xu, xi);
+
+        yu.to_data().assert_eq(
+            &TensorData::from([[[[179u8, 188], [202, 214]], [[149, 151], [235, 187]]]]),
+            true,
+        );
+        yi.to_data().assert_eq(
+            &TensorData::from([[[[-21i8, -4], [-2, -1]], [[-21, -13], [-8, -8]]]]),
+            true,
+        );
+        ii.to_data().assert_eq(
+            &TensorData::from([[[[4i64, 3], [9, 11]], [[21, 23], [25, 25]]]]),
+            true,
         );
     }
 }

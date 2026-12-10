@@ -42,7 +42,6 @@ macro_rules! define_placeholder_node {
 
 define_placeholder_node! {
     AveragePoolNode,
-    CenterCropPadNode,
     ConcatFromSequenceNode,
     ConvNode,
     ConvTransposeNode,
@@ -60,9 +59,7 @@ define_placeholder_node! {
     OptionalGetElementNode,
     OptionalHasElementNode,
     QuantizeLinearNode,
-    RMSNormalizationNode,
     RegexFullMatchNode,
-    ReverseSequenceNode,
     RoiAlignNode,
     RotaryEmbeddingNode,
     SequenceAtNode,

@@ -104,6 +104,7 @@ SUPPORTED_OPS = {
     "PRelu": "prelu",
     "ThresholdedRelu": "thresholded_relu",
     "Swish": "unary_float",
+    "SwiGLU": "binary_float",
     # Comparison
     "Equal": "comparison",
     "Greater": "comparison",
@@ -192,6 +193,7 @@ SUPPORTED_OPS = {
     "GroupNormalization": "group_norm",
     "LpNormalization": "lp_normalization",
     "MeanVarianceNormalization": "mean_variance_normalization",
+    "RMSNormalization": "rms_norm",
     "LRN": "lrn",
     # Utility
     "Dropout": "dropout",
@@ -210,6 +212,7 @@ SUPPORTED_OPS = {
     "DequantizeLinear": "dequantize_linear",
     "Where": "where_op_gen",
     "NonZero": "nonzero",
+    "CenterCropPad": "center_crop_pad",
     "Compress": "compress",
     "Constant": "constant",
     "ConstantOfShape": "constant_of_shape",
@@ -217,6 +220,7 @@ SUPPORTED_OPS = {
     "TopK": "topk",
     "IsInf": "isinf",
     "IsNaN": "isnan",
+    "ReverseSequence": "reverse_sequence",
     "Trilu": "trilu",
     "CumProd": "cumprod",
     "CumSum": "cumsum",
@@ -741,6 +745,16 @@ def make_layer_norm(op_name: str, opset: int):
     return [node], [inp], [out], [scale, bias]
 
 
+def make_rms_norm(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [2, 3, 4])
+    scale = numpy_helper.from_array(np.ones([4], dtype=np.float32), name=_p(op_name, "scale"))
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, None)
+    node = helper.make_node(
+        op_name, [_p(op_name, "input"), _p(op_name, "scale")], [_p(op_name, "output")], name=_p(op_name, "node"), axis=-1
+    )
+    return [node], [inp], [out], [scale]
+
+
 def make_group_norm(op_name: str, opset: int):
     inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [1, 4, 3, 3])
     scale = numpy_helper.from_array(np.ones([4], dtype=np.float32), name=_p(op_name, "scale"))
@@ -821,6 +835,14 @@ def make_nonzero(op_name: str, opset: int):
     return [node], [inp], [out], []
 
 
+def make_center_crop_pad(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [3, 8, 5])
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, None)
+    shape = numpy_helper.from_array(np.array([6, 7], dtype=np.int64), name=_p(op_name, "shape"))
+    node = helper.make_node(op_name, [_p(op_name, "input"), _p(op_name, "shape")], [_p(op_name, "output")], name=_p(op_name, "node"), axes=[1, 2])
+    return [node], [inp], [out], [shape]
+
+
 def make_compress(op_name: str, opset: int):
     inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [3, 2])
     cond = helper.make_tensor_value_info(_p(op_name, "condition"), TensorProto.BOOL, [None])
@@ -884,6 +906,14 @@ def make_isnan(op_name: str, opset: int):
     out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.BOOL, [2, 3])
     node = helper.make_node(op_name, [_p(op_name, "input")], [_p(op_name, "output")], name=_p(op_name, "node"))
     return [node], [inp], [out], []
+
+
+def make_reverse_sequence(op_name: str, opset: int):
+    inp = helper.make_tensor_value_info(_p(op_name, "input"), TensorProto.FLOAT, [4, 3, 2])
+    lens = helper.make_tensor_value_info(_p(op_name, "sequence_lens"), TensorProto.INT64, [4])
+    out = helper.make_tensor_value_info(_p(op_name, "output"), TensorProto.FLOAT, [4, 3, 2])
+    node = helper.make_node(op_name, [_p(op_name, "input"), _p(op_name, "sequence_lens")], [_p(op_name, "output")], name=_p(op_name, "node"), batch_axis=0, time_axis=1)
+    return [node], [inp, lens], [out], []
 
 
 def make_trilu(op_name: str, opset: int):
@@ -1525,12 +1555,14 @@ GENERATORS = {
     "layer_norm": make_layer_norm,
     "group_norm": make_group_norm,
     "lp_normalization": make_lp_normalization,
+    "rms_norm": make_rms_norm,
     "mean_variance_normalization": make_mean_variance_normalization,
     "dropout": make_dropout,
     "identity": make_identity,
     "cast": make_cast,
     "where_op_gen": make_where_op_gen,
     "nonzero": make_nonzero,
+    "center_crop_pad": make_center_crop_pad,
     "compress": make_compress,
     "constant": make_constant,
     "constant_of_shape": make_constant_of_shape,
@@ -1538,6 +1570,7 @@ GENERATORS = {
     "topk": make_topk,
     "isinf": make_isinf,
     "isnan": make_isnan,
+    "reverse_sequence": make_reverse_sequence,
     "trilu": make_trilu,
     "cumprod": make_cumsum,
     "cumsum": make_cumsum,

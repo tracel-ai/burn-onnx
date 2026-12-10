@@ -8,6 +8,7 @@ include_models!(
     where_op_all_scalar,
     where_scalar_xy,
     where_shape_all_shapes,
+    where_shape_cond_tensor,
     where_shape_scalar_cond,
     where_shapes_from_inputs,
     where_static_shape
@@ -16,7 +17,7 @@ include_models!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::tensor::{Device, Tensor, TensorData};
+    use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
     #[test]
     fn where_op() {
@@ -186,5 +187,36 @@ mod tests {
         let expected = TensorData::from([[1.0f32, 6.0], [7.0, 4.0]]);
 
         output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn where_shape_cond_tensor() {
+        // Expected values from where_shape_cond_tensor.py (onnx ReferenceEvaluator).
+        let device = Default::default();
+        let model = where_shape_cond_tensor::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/where_shape_cond_tensor.bpk"),
+            &device,
+        );
+
+        // The condition is shape(a) == shape(b) -> [true, false, true].
+        let a = Tensor::<3>::zeros([2, 3, 4], (&device, DType::F32));
+        let b = Tensor::<3>::zeros([2, 5, 4], (&device, DType::F32));
+        let x1 = Tensor::<1, Int>::from_data([1i64, 2, 3], (&device, DType::I64));
+        let y1 = Tensor::<1, Int>::from_data([10i64, 20, 30], (&device, DType::I64));
+        let x2 =
+            Tensor::<2>::from_data([[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]], (&device, DType::F32));
+        let y2 = Tensor::<2>::from_data(
+            [[10.0f32, 20.0, 30.0], [40.0, 50.0, 60.0]],
+            (&device, DType::F32),
+        );
+
+        let (out1, out2) = model.forward(a, b, x1, y1, x2, y2);
+
+        out1.to_data()
+            .assert_eq(&TensorData::from([1i64, 20, 3]), true);
+        out2.to_data().assert_eq(
+            &TensorData::from([[1.0f32, 20.0, 3.0], [4.0, 50.0, 6.0]]),
+            true,
+        );
     }
 }

@@ -167,8 +167,9 @@ impl NodeProcessor for BatchNormProcessor {
     }
 
     fn extract_config(&self, node: &RawNode, _opset: usize) -> Result<Self::Config, ProcessError> {
-        let mut epsilon = 0f32;
-        let mut momentum = 0f32;
+        // ONNX defaults, used when the attribute is absent
+        let mut epsilon = 1e-5f32;
+        let mut momentum = 0.9f32;
 
         for (key, value) in node.attrs.iter() {
             match key.as_str() {
@@ -272,6 +273,27 @@ mod tests {
             BatchNormConfig::Static(c) => {
                 assert!(f64::abs(c.epsilon - 0.0) < 1e-6);
                 assert!(f64::abs(c.momentum - 0.0) < 1e-6);
+            }
+            _ => panic!("Expected Static config"),
+        }
+    }
+
+    #[test]
+    fn test_batch_norm_config_absent_attributes_use_onnx_defaults() {
+        let node = TestNodeBuilder::new(NodeType::BatchNormalization, "test_batchnorm")
+            .input_tensor_f32("X", 4, None)
+            .input_tensor_f32_data("scale", vec![1.0; 4], vec![4])
+            .input_tensor_f32_data("bias", vec![0.0; 4], vec![4])
+            .input_tensor_f32_data("mean", vec![0.0; 4], vec![4])
+            .input_tensor_f32_data("var", vec![1.0; 4], vec![4])
+            .output_tensor_f32("output", 4, None)
+            .build_with_graph_data(16);
+        let config = BatchNormProcessor.extract_config(&node, 16).unwrap();
+
+        match config {
+            BatchNormConfig::Static(c) => {
+                assert!(f64::abs(c.epsilon - 1e-5) < 1e-9);
+                assert!(f64::abs(c.momentum - 0.9) < 1e-6);
             }
             _ => panic!("Expected Static config"),
         }

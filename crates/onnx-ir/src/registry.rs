@@ -17,6 +17,7 @@ pub trait ProcessorMethods: Send + Sync {
         node: &RawNode,
         opset: usize,
     ) -> Result<Option<InputPreferences>, ProcessError>;
+    fn native_shape_inputs(&self) -> &'static [usize];
     fn lift_constants(&self, node: &mut RawNode, opset: usize) -> Result<(), ProcessError>;
     fn infer_types(
         &self,
@@ -42,6 +43,10 @@ impl<T: crate::processor::NodeProcessor> ProcessorMethods for T {
         opset: usize,
     ) -> Result<Option<InputPreferences>, ProcessError> {
         crate::processor::NodeProcessor::input_preferences(self, node, opset)
+    }
+
+    fn native_shape_inputs(&self) -> &'static [usize] {
+        crate::processor::NodeProcessor::native_shape_inputs(self)
     }
 
     fn lift_constants(&self, node: &mut RawNode, opset: usize) -> Result<(), ProcessError> {
@@ -227,6 +232,10 @@ impl ProcessorRegistry {
             NodeType::Swish,
             Box::new(crate::node::swish::SwishProcessor),
         );
+        registry.register(
+            NodeType::SwiGlu,
+            Box::new(crate::node::swiglu::SwiGluProcessor),
+        );
 
         // Logical operations
         registry.register(NodeType::Not, Box::new(crate::node::not::NotProcessor));
@@ -369,6 +378,10 @@ impl ProcessorRegistry {
         registry.register(
             NodeType::LayerNormalization,
             Box::new(crate::node::layer_norm::LayerNormProcessor),
+        );
+        registry.register(
+            NodeType::RMSNormalization,
+            Box::new(crate::node::rms_norm::RmsNormProcessor),
         );
         registry.register(
             NodeType::GroupNormalization,
@@ -606,6 +619,10 @@ impl ProcessorRegistry {
             Box::new(crate::node::nonzero::NonZeroProcessor),
         );
         registry.register(
+            NodeType::CenterCropPad,
+            Box::new(crate::node::center_crop_pad::CenterCropPadProcessor),
+        );
+        registry.register(
             NodeType::Compress,
             Box::new(crate::node::compress::CompressProcessor),
         );
@@ -727,6 +744,10 @@ impl ProcessorRegistry {
         registry.register(
             NodeType::Mod,
             Box::new(crate::node::modulo::ModuloProcessor),
+        );
+        registry.register(
+            NodeType::ReverseSequence,
+            Box::new(crate::node::reverse_sequence::ReverseSequenceProcessor),
         );
         registry.register(
             NodeType::Trilu,

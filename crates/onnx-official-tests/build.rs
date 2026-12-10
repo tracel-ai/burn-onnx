@@ -253,6 +253,10 @@ impl Dtype {
 struct IoDesc {
     rank: usize,
     dtype: Dtype,
+    /// `Some(N)` when the generated `forward` takes this input as a native
+    /// `[i64; N]` (e.g. the target shape of ConstantOfShape) instead of a
+    /// `Tensor`. Only known after `ModelGen` has run.
+    shape_len: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -405,7 +409,11 @@ fn io_desc_from_value_info(info: &onnx_ir::ValueInfoProto) -> Result<IoDesc, Ski
         rank += 1;
     }
 
-    Ok(IoDesc { rank, dtype })
+    Ok(IoDesc {
+        rank,
+        dtype,
+        shape_len: None,
+    })
 }
 
 fn main() {
@@ -576,6 +584,12 @@ fn main() {
     // also dramatically more work; the heuristic here is liberal (err
     // on the side of skipping) and the set of affected ops is small.
     let model_out_dir = out_dir.join("model");
+    for (name, meta) in harnessable
+        .iter_mut()
+        .chain(fail_compare_harnessable.iter_mut())
+    {
+        mark_shape_inputs(&model_out_dir.join(format!("{name}.rs")), meta);
+    }
     let non_tensor_forwards: Vec<String> = harnessable
         .keys()
         .filter(|name| !forward_signature_is_harnessable(&model_out_dir.join(format!("{name}.rs"))))
@@ -629,6 +643,55 @@ fn main() {
         &fail_compare_harnessable,
         &fc_codegen_only_full,
     );
+}
+
+/// Set `shape_len` on every input that the generated `Model::forward` takes
+/// as a native `[i64; N]`. A missing file means codegen failed for this model
+/// and is skipped. A signature that does not match the model's inputs panics,
+/// because the emitted test would pass the wrong argument types.
+fn mark_shape_inputs(generated_rs: &Path, meta: &mut TestMeta) {
+    let Ok(text) = fs::read_to_string(generated_rs) else {
+        return;
+    };
+    // Partitioned models put `SubmoduleN::forward` before `Model::forward`.
+    let params = text
+        .split_once("impl Model {")
+        .and_then(|(_, model)| model.split_once("pub fn forward("))
+        .and_then(|(_, forward)| forward.split_once("->"))
+        .map(|(params, _)| params)
+        .unwrap_or_else(|| panic!("no `Model::forward` found in {}", generated_rs.display()));
+    // Parameter types are `Tensor<..>` or `[i64; N]`, so a `,` inside `<>` or
+    // `[]` never separates two parameters.
+    let mut types = Vec::new();
+    let mut depth = 0i32;
+    let mut current = String::new();
+    for c in params.chars() {
+        match c {
+            '<' | '[' => depth += 1,
+            '>' | ']' => depth -= 1,
+            _ => {}
+        }
+        if (c == ',' || c == ')') && depth == 0 {
+            if let Some((_, ty)) = current.split_once(':') {
+                types.push(ty.trim().to_string());
+            }
+            current.clear();
+        } else {
+            current.push(c);
+        }
+    }
+    assert_eq!(
+        types.len(),
+        meta.inputs.len(),
+        "`Model::forward` in {} takes {types:?}, which does not match the model's inputs",
+        generated_rs.display()
+    );
+    for (input, ty) in meta.inputs.iter_mut().zip(&types) {
+        input.shape_len = ty
+            .strip_prefix("[i64;")
+            .and_then(|rest| rest.strip_suffix(']'))
+            .and_then(|n| n.trim().parse().ok());
+    }
 }
 
 /// Return `true` if the generated `forward` signature returns a shape
@@ -890,6 +953,21 @@ fn emit_single_test(buf: &mut String, name: &str, meta: &TestMeta, mode: TestMod
              {binding}_ref.shape.len());"
         )
         .unwrap();
+        if let Some(len) = inp.shape_len {
+            writeln!(
+                buf,
+                "    let {binding}: [i64; {len}] = match {binding}_ref.values {{\n\
+                 \x20       onnx_official_tests::pb_loader::TensorValues::I64(values) => {{\n\
+                 \x20           values.try_into().expect(\"{name} input_{idx}: expected {len} dims\")\n\
+                 \x20       }}\n\
+                 \x20       other => panic!(\"{name} input_{idx}: expected INT64, got {{}}\", other.dtype_name()),\n\
+                 \x20   }};"
+            )
+            .unwrap();
+            input_bindings.push(binding);
+            continue;
+        }
+
         // Pass `(device, DType::X)` to `from_data` so the tensor's runtime dtype
         // is pinned to what the `.pb` source carries. A bare `from_data(data,
         // &device)` would convert to the backend's default int/float element,
