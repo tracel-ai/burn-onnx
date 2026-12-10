@@ -175,6 +175,7 @@ MIN_OPSET = {
     "DequantizeLinear": 10,
     "Where": 9,
     "NonZero": 9,
+    "CenterCropPad": 18,
     "Compress": 9,
     "Constant": 1,
     "ConstantOfShape": 9,

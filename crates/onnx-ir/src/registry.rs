@@ -17,6 +17,7 @@ pub trait ProcessorMethods: Send + Sync {
         node: &RawNode,
         opset: usize,
     ) -> Result<Option<InputPreferences>, ProcessError>;
+    fn native_shape_inputs(&self) -> &'static [usize];
     fn lift_constants(&self, node: &mut RawNode, opset: usize) -> Result<(), ProcessError>;
     fn infer_types(
         &self,
@@ -42,6 +43,10 @@ impl<T: crate::processor::NodeProcessor> ProcessorMethods for T {
         opset: usize,
     ) -> Result<Option<InputPreferences>, ProcessError> {
         crate::processor::NodeProcessor::input_preferences(self, node, opset)
+    }
+
+    fn native_shape_inputs(&self) -> &'static [usize] {
+        crate::processor::NodeProcessor::native_shape_inputs(self)
     }
 
     fn lift_constants(&self, node: &mut RawNode, opset: usize) -> Result<(), ProcessError> {
@@ -612,6 +617,10 @@ impl ProcessorRegistry {
         registry.register(
             NodeType::NonZero,
             Box::new(crate::node::nonzero::NonZeroProcessor),
+        );
+        registry.register(
+            NodeType::CenterCropPad,
+            Box::new(crate::node::center_crop_pad::CenterCropPadProcessor),
         );
         registry.register(
             NodeType::Compress,

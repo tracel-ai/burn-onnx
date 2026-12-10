@@ -417,7 +417,7 @@ define_node_enum! {
     // UNSUPPORTED / PLACEHOLDER OPERATIONS (not yet implemented in burn-onnx)
     AveragePool => unsupported::AveragePoolNode,
     BlackmanWindow => blackman_window::BlackmanWindowNode,
-    CenterCropPad => unsupported::CenterCropPadNode,
+    CenterCropPad => center_crop_pad::CenterCropPadNode,
     Col2Im => col2im::Col2ImNode,
     Compress => compress::CompressNode,
     ConcatFromSequence => unsupported::ConcatFromSequenceNode,
