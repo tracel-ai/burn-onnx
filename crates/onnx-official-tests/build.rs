@@ -646,29 +646,26 @@ fn main() {
 }
 
 /// Set `shape_len` on every input that the generated `Model::forward` takes
-/// as a native `[i64; N]`. A missing file or an unparsable signature leaves
-/// the inputs as tensors, so the compile step reports the problem.
+/// as a native `[i64; N]`. A missing file means codegen failed for this model
+/// and is skipped. A signature that does not match the model's inputs panics,
+/// because the emitted test would pass the wrong argument types.
 fn mark_shape_inputs(generated_rs: &Path, meta: &mut TestMeta) {
     let Ok(text) = fs::read_to_string(generated_rs) else {
         return;
     };
     // Partitioned models put `SubmoduleN::forward` before `Model::forward`.
-    let Some(model) = text.find("impl Model {") else {
-        return;
-    };
-    let Some(start) = text[model..].find("pub fn forward(") else {
-        return;
-    };
-    let params = &text[model + start + "pub fn forward(".len()..];
-    let Some(end) = params.find("->") else {
-        return;
-    };
+    let params = text
+        .split_once("impl Model {")
+        .and_then(|(_, model)| model.split_once("pub fn forward("))
+        .and_then(|(_, forward)| forward.split_once("->"))
+        .map(|(params, _)| params)
+        .unwrap_or_else(|| panic!("no `Model::forward` found in {}", generated_rs.display()));
     // Parameter types are `Tensor<..>` or `[i64; N]`, so a `,` inside `<>` or
     // `[]` never separates two parameters.
     let mut types = Vec::new();
     let mut depth = 0i32;
     let mut current = String::new();
-    for c in params[..end].chars() {
+    for c in params.chars() {
         match c {
             '<' | '[' => depth += 1,
             '>' | ']' => depth -= 1,
@@ -683,6 +680,12 @@ fn mark_shape_inputs(generated_rs: &Path, meta: &mut TestMeta) {
             current.push(c);
         }
     }
+    assert_eq!(
+        types.len(),
+        meta.inputs.len(),
+        "`Model::forward` in {} takes {types:?}, which does not match the model's inputs",
+        generated_rs.display()
+    );
     for (input, ty) in meta.inputs.iter_mut().zip(&types) {
         input.shape_len = ty
             .strip_prefix("[i64;")
