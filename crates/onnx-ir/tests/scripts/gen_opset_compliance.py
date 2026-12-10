@@ -104,6 +104,7 @@ SUPPORTED_OPS = {
     "PRelu": "prelu",
     "ThresholdedRelu": "thresholded_relu",
     "Swish": "unary_float",
+    "SwiGLU": "binary_float",
     # Comparison
     "Equal": "comparison",
     "Greater": "comparison",

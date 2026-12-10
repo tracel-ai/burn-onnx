@@ -791,6 +791,8 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/svmregressor/svmregressor_rbf.onnx")
         .input("tests/svmregressor/svmregressor_sigmoid.onnx")
         .input("tests/svmregressor/svmregressor_softmax_zero.onnx")
+        .input("tests/swiglu/swiglu.onnx")
+        .input("tests/swiglu/swiglu_alpha.onnx")
         .input("tests/swish/swish.onnx")
         .input("tests/tan/tan.onnx")
         .input("tests/tanh/tanh.onnx")

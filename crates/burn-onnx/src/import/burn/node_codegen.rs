@@ -265,6 +265,7 @@ impl_node_codegen_dispatch! {
     Softsign,
     ThresholdedRelu,
     Swish,
+    SwiGlu,
     Hardmax,
     ImageScaler,
     Shrink,

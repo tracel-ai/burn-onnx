@@ -45,6 +45,7 @@ pub mod sinh;
 pub mod softplus;
 pub mod softsign;
 pub mod sqrt;
+pub mod swiglu;
 pub mod swish;
 pub mod tan;
 pub mod tanh;
