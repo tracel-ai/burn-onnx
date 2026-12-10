@@ -1,3 +1,4 @@
+use super::max_pool1d::{as_float, restore_dtype};
 use super::prelude::*;
 
 impl NodeCodegen for onnx_ir::max_pool2d::MaxPool2dNode {
@@ -54,8 +55,15 @@ impl NodeCodegen for onnx_ir::max_pool2d::MaxPool2dNode {
         }
 
         let field = Ident::new(&self.name, Span::call_site());
+        let pooled = match as_float(&self.inputs[0], &input) {
+            Some(float_input) => restore_dtype(
+                &self.inputs[0],
+                quote! { self.#field.forward(#float_input) },
+            ),
+            None => quote! { self.#field.forward(#input) },
+        };
         quote! {
-            let #output = self.#field.forward(#input);
+            let #output = #pooled;
         }
     }
 
@@ -84,13 +92,14 @@ fn forward_with_indices(
     output: Ident,
 ) -> TokenStream {
     let config = &node.config;
+    let input_arg = &node.inputs[0];
     let indices_out = arg_to_ident(&node.outputs[1]);
 
     let (top, left, bottom, right) = config.padding.as_tuple();
     let padding = crate::burn::codegen::pool_padding_pairs(
         &config.auto_pad,
         &[(top, bottom), (left, right)],
-        &node.inputs[0].ty,
+        &input_arg.ty,
         &input,
         &config.kernel_size,
         &config.strides,
@@ -100,6 +109,12 @@ fn forward_with_indices(
     let strides = config.strides.to_tokens();
     let dilation = config.dilation.to_tokens();
     let ceil_mode = config.ceil_mode;
+
+    // An integer input is pooled as f32, then its values are cast back.
+    let (pooled_input, values) = match as_float(input_arg, &quote! { input }) {
+        Some(float_input) => (float_input, restore_dtype(input_arg, quote! { values })),
+        None => (quote! { input }, quote! { values }),
+    };
 
     let in_plane = if config.storage_order == 1 {
         quote! {{
@@ -118,7 +133,7 @@ fn forward_with_indices(
             let (padding, input) = (#padding, #input);
             let [batch, channels, height, width] = input.dims();
             let (values, indices) = burn::tensor::module::max_pool2d_with_indices(
-                input,
+                #pooled_input,
                 burn::tensor::ops::MaxPoolOptions::new(#kernel)
                     .with_stride(#strides)
                     .with_padding_pairs(padding)
@@ -132,7 +147,7 @@ fn forward_with_indices(
             )
             .mul_scalar((height * width) as i64)
             .reshape([batch, channels, 1, 1]);
-            (values, #in_plane + planes)
+            (#values, #in_plane + planes)
         };
     }
 }
@@ -579,5 +594,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_max_pool2d_forward_uint8() {
+        let node = MaxPool2dNodeBuilder::new("pool1")
+            .input_tensor("input", 4, DType::U8)
+            .output_tensor("output", 4, DType::U8)
+            .config(MaxPool2dConfig::new(
+                [3, 3],
+                [1, 1],
+                PaddingConfig2d::Valid,
+                [1, 1],
+                false,
+                AutoPad::NotSet,
+            ))
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, input: Tensor<4, Int>) -> Tensor<4, Int> {
+            let output = self
+                .pool1
+                .forward(
+                    input.cast(burn::tensor::DType::I32).float().cast(burn::tensor::DType::F32),
+                )
+                .int()
+                .cast(burn::tensor::DType::U8);
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_max_pool2d_indices_int8() {
+        let node = MaxPool2dNodeBuilder::new("pool1")
+            .input_tensor("input", 4, DType::I8)
+            .output_tensor("output", 4, DType::I8)
+            .output_tensor("indices", 4, DType::I64)
+            .config(MaxPool2dConfig::new(
+                [2, 2],
+                [2, 2],
+                PaddingConfig2d::Valid,
+                [1, 1],
+                false,
+                AutoPad::NotSet,
+            ))
+            .build();
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, input: Tensor<4, Int>) -> (Tensor<4, Int>, Tensor<4, Int>) {
+            let (output, indices) = {
+                let (padding, input) = ([(0usize, 0usize), (0usize, 0usize)], input);
+                let [batch, channels, height, width] = input.dims();
+                let (values, indices) = burn::tensor::module::max_pool2d_with_indices(
+                    input.float().cast(burn::tensor::DType::F32),
+                    burn::tensor::ops::MaxPoolOptions::new([2, 2])
+                        .with_stride([2, 2])
+                        .with_padding_pairs(padding)
+                        .with_dilation([1, 1])
+                        .with_ceil_mode(false),
+                );
+                let indices = indices.cast(burn::tensor::DType::I64);
+                let planes = Tensor::<
+                    1,
+                    Int,
+                >::arange(
+                        0..(batch * channels) as i64,
+                        (self.device(), burn::tensor::DType::I64),
+                    )
+                    .mul_scalar((height * width) as i64)
+                    .reshape([batch, channels, 1, 1]);
+                (values.int().cast(burn::tensor::DType::I8), indices + planes)
+            };
+            (output, indices)
+        }
+        ");
     }
 }

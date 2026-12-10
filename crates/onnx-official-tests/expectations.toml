@@ -3444,8 +3444,7 @@ status = "pass"
 status = "pass"
 
 [test_maxpool_2d_uint8]
-status = "skip-compile"
-reason = "mismatched types: expected `Tensor<4>`, found `Tensor<4, Int>`"
+status = "pass"
 
 [test_maxpool_3d_default]
 status = "pass"
