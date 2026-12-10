@@ -2,6 +2,7 @@
 use crate::include_models;
 include_models!(
     cast,
+    cast_scalar,
     cast_shape,
     cast_shape_to_float,
     cast_shape_to_bool,
@@ -178,5 +179,26 @@ mod tests {
 
         // Check values match
         output.to_data().assert_eq(&expected.to_data(), true);
+    }
+
+    #[test]
+    fn cast_scalar() {
+        use half::{bf16, f16};
+        let model = cast_scalar::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/cast_scalar.bpk"),
+            &Device::default(),
+        );
+
+        // Expected values from cast_scalar.py (onnx ReferenceEvaluator).
+        let (a, b, c, d, e, f, g, h, i, j, k, l) =
+            model.forward(f16::from_f32(2.5), -0.5f32, -3i32, true);
+        assert_eq!((a, b, c, d), (2.5f32, bf16::from_f32(2.5), 2i64, true));
+        assert_eq!((e, f), (f16::from_f32(-0.5), true));
+        assert_eq!((g, h, i), (-3i64, f16::from_f32(-3.0), true));
+        assert_eq!((j, k, l), (1.0f32, f16::ONE, 1i32));
+
+        let (_, _, _, d, _, f, _, _, i, j, k, l) = model.forward(f16::ZERO, 0.0, 0, false);
+        assert_eq!((d, f, i), (false, false, false));
+        assert_eq!((j, k, l), (0.0f32, f16::ZERO, 0i32));
     }
 }

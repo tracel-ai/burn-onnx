@@ -1,6 +1,6 @@
 use super::prelude::*;
 use crate::burn::TensorKind;
-use onnx_ir::ir::DType;
+use crate::burn::argument_helpers::cast_native_scalar;
 
 impl NodeCodegen for onnx_ir::cast::CastNode {
     fn inputs(&self) -> &[Argument] {
@@ -23,36 +23,9 @@ impl NodeCodegen for onnx_ir::cast::CastNode {
                 let input = arg_to_ident(input_arg);
                 let output = arg_to_ident(output_arg);
 
-                // Check if the cast is a no-op within the same dtype "family"
-                let is_noop = input_dtype == &self.config.to
-                    || (input_dtype.is_float()
-                        && self.config.to.is_float()
-                        && input_dtype != &DType::F64
-                        && self.config.to != DType::F64)
-                    || ((input_dtype.is_int() || input_dtype.is_uint())
-                        && (self.config.to.is_int() || self.config.to.is_uint()));
-
-                if is_noop {
-                    // No-op cast within same scalar "family".
-                    quote! {
-                        let #output = #input;
-                    }
-                } else {
-                    // Concrete Rust target type for the cast expression.
-                    let ty = match self.config.to {
-                        DType::F32 | DType::F16 => quote! { f32 },
-                        DType::F64 => quote! { f64 },
-                        DType::I32 => quote! { i32 },
-                        DType::I64 => quote! { i64 },
-                        DType::U16 => quote! { u16 },
-                        DType::I8 => quote! { i8 },
-                        DType::U8 => quote! { u8 },
-                        DType::Bool(_) => quote! { bool },
-                        _ => panic!("Unsupported DType for Cast: {:?}", self.config.to),
-                    };
-                    quote! {
-                        let #output = #input as #ty;
-                    }
+                let value = cast_native_scalar(quote! { #input }, input_dtype, &self.config.to);
+                quote! {
+                    let #output = #value;
                 }
             }
 
@@ -317,6 +290,29 @@ mod tests {
             output
         }
         ");
+    }
+
+    /// The line that converts a native scalar `input` from one dtype to another.
+    fn scalar_cast(from: DType, to: DType) -> String {
+        let code = codegen_forward_default(&create_cast_node_scalar("cast1", from, to));
+        let line = code.lines().find(|l| l.contains("let output")).unwrap();
+        line.trim().to_string()
+    }
+
+    #[test]
+    fn test_cast_scalar_bool_and_half() {
+        let bool_ty = DType::Bool(BoolStore::Native);
+        assert_snapshot!(scalar_cast(DType::F32, bool_ty), @"let output = input != 0.0;");
+        assert_snapshot!(scalar_cast(DType::I64, bool_ty), @"let output = input != 0;");
+        assert_snapshot!(scalar_cast(DType::F16, bool_ty), @"let output = input != half::f16::ZERO;");
+        assert_snapshot!(scalar_cast(bool_ty, DType::F32), @"let output = input as u8 as f32;");
+        assert_snapshot!(scalar_cast(bool_ty, DType::I64), @"let output = input as i64;");
+        assert_snapshot!(scalar_cast(bool_ty, DType::F16), @"let output = half::f16::from_f64(input as u8 as f64);");
+        assert_snapshot!(scalar_cast(DType::F16, DType::F32), @"let output = input.to_f64() as f32;");
+        assert_snapshot!(scalar_cast(DType::F32, DType::F16), @"let output = half::f16::from_f64(input as f64);");
+        assert_snapshot!(scalar_cast(DType::F16, DType::BF16), @"let output = half::bf16::from_f64(input.to_f64());");
+        assert_snapshot!(scalar_cast(DType::BF16, DType::I64), @"let output = input.to_f64() as i64;");
+        assert_snapshot!(scalar_cast(DType::I32, DType::I64), @"let output = input as i64;");
     }
 
     #[test]
