@@ -4212,8 +4212,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_log_sum_exp_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_log_sum_exp_empty_set_expanded]
 status = "pass"
@@ -4264,8 +4263,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_max_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_max_keepdims_example]
 status = "pass"
@@ -4319,8 +4317,7 @@ status = "pass"
 status = "pass"
 
 [test_reduce_min_empty_set]
-status = "fail-compare"
-reason = "demoted by `cargo xtask update-expectations` after test failure"
+status = "pass"
 
 [test_reduce_min_keepdims_example]
 status = "pass"

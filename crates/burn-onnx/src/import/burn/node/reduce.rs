@@ -88,6 +88,66 @@ fn squeeze_reduced_axes(expr: TokenStream, dims: &TokenStream, output_rank: usiz
     }
 }
 
+/// Statement that rebinds the local `input` for a Max or Min reduction, so that an
+/// empty input reduces to `identity` (the ONNX result over an empty set) rather than
+/// to whatever Burn's kernels give for zero elements.
+///
+/// An empty input is swapped for an `identity`-filled tensor with every reduced axis
+/// at size 1, which reduces to the same output shape. Nothing is emitted when the
+/// input's static shape proves it is not empty.
+fn fill_empty_reduction(
+    input_arg: &Argument,
+    axes: &Axes,
+    input_rank: usize,
+    identity: TokenStream,
+) -> TokenStream {
+    let never_empty = input_arg
+        .ty
+        .static_shape()
+        .is_some_and(|dims| dims.iter().all(|dim| dim.is_some_and(|d| d > 0)));
+    if never_empty || matches!(axes, Axes::Noop) {
+        return quote! {};
+    }
+    let reduced_axes = match axes.resolved_dims(input_rank) {
+        Some(dims) => quote! { [#(#dims),*] },
+        None => {
+            let axes = runtime_axes_ident();
+            let rank = input_rank as i64;
+            quote! { #axes.iter().map(|axis| axis.rem_euclid(#rank) as usize) }
+        }
+    };
+    quote! {
+        let input = if input.dims().contains(&0) {
+            let mut shape = input.dims();
+            for axis in #reduced_axes {
+                shape[axis] = 1;
+            }
+            Tensor::full(shape, #identity, (&input.device(), input.dtype()))
+        } else {
+            input
+        };
+    }
+}
+
+/// The ONNX result of ReduceMax (`max = true`) or ReduceMin over an empty set: the
+/// lowest or highest value of the element type, infinities for floats.
+fn empty_reduction_identity(dtype: &DType, max: bool) -> TokenStream {
+    if dtype.is_float() {
+        if max {
+            quote! { f64::NEG_INFINITY }
+        } else {
+            quote! { f64::INFINITY }
+        }
+    } else {
+        let ty = crate::burn::argument_helpers::scalar_type_tokens(dtype);
+        if max {
+            quote! { #ty::MIN }
+        } else {
+            quote! { #ty::MAX }
+        }
+    }
+}
+
 impl ReductionType {
     /// Generate the code for a reduction operation along all dimensions.
     fn try_forward_reduce(&self, input: TokenStream) -> Option<TokenStream> {
@@ -470,8 +530,22 @@ macro_rules! impl_reduce_node {
                         // The running max has to keep its rank so it broadcasts back
                         // over the input, so both intermediate reductions run with
                         // keepdims and the reduced axes are dropped once at the end.
+                        // The running max only keeps `exp` in range. Over an empty set
+                        // any finite value does, and the sum of nothing gives log(0) =
+                        // -inf as ONNX wants, so empty inputs take a max of 0.
+                        let fill_empty = fill_empty_reduction(
+                            input_arg,
+                            &axes,
+                            input_rank,
+                            quote! { 0.0 },
+                        );
+                        let max_input = if fill_empty.is_empty() {
+                            quote! { input_double.clone() }
+                        } else {
+                            quote! { input }
+                        };
                         let input_max_reduced = ReductionType::Max.forward_reduce(
-                            quote! { input_double.clone() },
+                            max_input,
                             &axes,
                             true,
                             input_rank,
@@ -485,6 +559,18 @@ macro_rules! impl_reduce_node {
                             input_rank,
                             input_rank,
                         );
+
+                        let input_max_reduced = if fill_empty.is_empty() {
+                            input_max_reduced
+                        } else {
+                            quote! {
+                                {
+                                    let input = input_double.clone();
+                                    #fill_empty
+                                    #input_max_reduced
+                                }
+                            }
+                        };
 
                         let combined = quote! { (input_max_reduced + exp_sum_reduced.log()) };
                         let combined = if keepdims {
@@ -523,6 +609,38 @@ macro_rules! impl_reduce_node {
                                 }
                             }
                             _ => panic!("Reduce node input must be a tensor"),
+                        }
+                    }
+                    ReductionType::Max | ReductionType::Min => {
+                        let identity = empty_reduction_identity(
+                            &input_arg.ty.elem_type(),
+                            matches!($reduction_type, ReductionType::Max),
+                        );
+                        let fill_empty =
+                            fill_empty_reduction(input_arg, &axes, input_rank, identity);
+                        if fill_empty.is_empty() {
+                            $reduction_type.forward_reduce(
+                                input,
+                                &axes,
+                                keepdims,
+                                input_rank,
+                                output_rank,
+                            )
+                        } else {
+                            let reduced = $reduction_type.forward_reduce(
+                                quote! { input },
+                                &axes,
+                                keepdims,
+                                input_rank,
+                                output_rank,
+                            );
+                            quote! {
+                                {
+                                    let input = #input;
+                                    #fill_empty
+                                    #reduced
+                                }
+                            }
                         }
                     }
                     _ => $reduction_type.forward_reduce(
@@ -611,7 +729,21 @@ mod tests {
         let code = codegen_forward_default(&node);
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: Tensor<3>) -> Tensor<3> {
-            let output = { input.max_dim(1usize) };
+            let output = {
+                {
+                    let input = input;
+                    let input = if input.dims().contains(&0) {
+                        let mut shape = input.dims();
+                        for axis in [1usize] {
+                            shape[axis] = 1;
+                        }
+                        Tensor::full(shape, f64::NEG_INFINITY, (&input.device(), input.dtype()))
+                    } else {
+                        input
+                    };
+                    input.max_dim(1usize)
+                }
+            };
             output
         }
         ");
@@ -658,7 +790,21 @@ mod tests {
         let code = codegen_forward_default(&node);
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: Tensor<3>) -> Tensor<3> {
-            let output = { input.max_dim(1usize).max_dim(2usize) };
+            let output = {
+                {
+                    let input = input;
+                    let input = if input.dims().contains(&0) {
+                        let mut shape = input.dims();
+                        for axis in [1usize, 2usize] {
+                            shape[axis] = 1;
+                        }
+                        Tensor::full(shape, f64::NEG_INFINITY, (&input.device(), input.dtype()))
+                    } else {
+                        input
+                    };
+                    input.max_dim(1usize).max_dim(2usize)
+                }
+            };
             output
         }
         ");
@@ -892,7 +1038,19 @@ mod tests {
                 let input = input;
                 let input_dtype = input.dtype();
                 let input_double = input.cast(burn::tensor::DType::F32);
-                let input_max_reduced = input_double.clone().max_dim(1usize);
+                let input_max_reduced = {
+                    let input = input_double.clone();
+                    let input = if input.dims().contains(&0) {
+                        let mut shape = input.dims();
+                        for axis in [1usize] {
+                            shape[axis] = 1;
+                        }
+                        Tensor::full(shape, 0.0, (&input.device(), input.dtype()))
+                    } else {
+                        input
+                    };
+                    input.max_dim(1usize)
+                };
                 let input_exp_reduced = (input_double - input_max_reduced.clone()).exp();
                 let exp_sum_reduced = input_exp_reduced.sum_dim(1usize);
                 (input_max_reduced + exp_sum_reduced.log()).cast(input_dtype)
@@ -917,7 +1075,19 @@ mod tests {
                 let input = input;
                 let input_dtype = input.dtype();
                 let input_double = input.cast(burn::tensor::DType::F32);
-                let input_max_reduced = input_double.clone().max_dim(1usize);
+                let input_max_reduced = {
+                    let input = input_double.clone();
+                    let input = if input.dims().contains(&0) {
+                        let mut shape = input.dims();
+                        for axis in [1usize] {
+                            shape[axis] = 1;
+                        }
+                        Tensor::full(shape, 0.0, (&input.device(), input.dtype()))
+                    } else {
+                        input
+                    };
+                    input.max_dim(1usize)
+                };
                 let input_exp_reduced = (input_double - input_max_reduced.clone()).exp();
                 let exp_sum_reduced = input_exp_reduced.sum_dim(1usize);
                 (input_max_reduced + exp_sum_reduced.log())
@@ -992,6 +1162,59 @@ mod tests {
         assert_snapshot!(code, @r"
         pub fn forward(&self, input: [i64; 3]) -> i64 {
             let output = input.iter().copied().fold(i64::MAX, i64::min);
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_min_int_runtime_axes_empty_set() {
+        // An empty input reduces to the type's maximum, wherever the runtime axes point.
+        let config = ReduceConfig::new(runtime_axes(), false, false);
+        let node = ReduceMinNodeBuilder::new("reduce_min1")
+            .input_tensor("input", 3, DType::I32)
+            .input_tensor("axes", 1, DType::I64)
+            .output_tensor("output", 2, DType::I32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<3, Int>, axes: Tensor<1, Int>) -> Tensor<2, Int> {
+            let output = {
+                let axes: alloc::vec::Vec<i64> = axes.into_data().iter::<i64>().collect();
+                let axes = if axes.is_empty() { (0..3i64).collect() } else { axes };
+                {
+                    let input = input;
+                    let input = if input.dims().contains(&0) {
+                        let mut shape = input.dims();
+                        for axis in axes.iter().map(|axis| axis.rem_euclid(3i64) as usize) {
+                            shape[axis] = 1;
+                        }
+                        Tensor::full(shape, i32::MAX, (&input.device(), input.dtype()))
+                    } else {
+                        input
+                    };
+                    input.min_dims(&axes).squeeze_dims::<2usize>(&axes)
+                }
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_reduce_max_known_non_empty_shape() {
+        // A static shape with no zero dimension needs no empty-set fallback.
+        let config = ReduceConfig::new(ReduceAxes::Static(vec![1]), false, false);
+        let node = ReduceMaxNodeBuilder::new("reduce_max1")
+            .input_tensor_shape("input", vec![2, 3, 4], DType::F32)
+            .output_tensor("output", 2, DType::F32)
+            .config(config)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, input: Tensor<3>) -> Tensor<2> {
+            let output = { input.max_dim(1usize).squeeze_dims::<2usize>(&[1]) };
             output
         }
         ");
