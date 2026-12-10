@@ -231,11 +231,21 @@ fn where_input_as_tensor(
             // Convert shape to tensor (rank 1) with explicit dtype to match target tensor
             let name = arg_to_ident(arg);
             let dtype_tokens = target_dtype.to_tokens();
-            let tensor = quote! {
-                Tensor::<1, burn::tensor::Int>::from_data(
-                    burn::tensor::TensorData::from(&#name as &[i64]),
-                    (self.device(), #dtype_tokens)
-                )
+            let tensor = if target_dtype.is_bool() {
+                // A shape comparison yields 0/1 entries
+                quote! {
+                    Tensor::<1, burn::tensor::Bool>::from_data(
+                        burn::tensor::TensorData::from(#name.map(|v| v != 0)),
+                        (self.device(), #dtype_tokens)
+                    )
+                }
+            } else {
+                quote! {
+                    Tensor::<1, burn::tensor::Int>::from_data(
+                        burn::tensor::TensorData::from(&#name as &[i64]),
+                        (self.device(), #dtype_tokens)
+                    )
+                }
             };
 
             if broadcast_rank > 1 {
@@ -298,6 +308,67 @@ mod tests {
             let output = y
                 .unsqueeze_dims(&[0isize])
                 .mask_where(condition, x.unsqueeze_dims(&[0isize]));
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_where_shape_condition_rank1() {
+        let node = WhereNodeBuilder::new("where1")
+            .input_shape("condition", 3)
+            .input_tensor("x", 1, DType::F32)
+            .input_tensor("y", 1, DType::F32)
+            .output_tensor("output", 1, DType::F32)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, condition: [i64; 3], x: Tensor<1>, y: Tensor<1>) -> Tensor<1> {
+            let output = y
+                .mask_where(
+                    Tensor::<
+                        1,
+                        burn::tensor::Bool,
+                    >::from_data(
+                        burn::tensor::TensorData::from(condition.map(|v| v != 0)),
+                        (
+                            self.device(),
+                            burn::tensor::DType::Bool(burn::tensor::BoolStore::Native),
+                        ),
+                    ),
+                    x,
+                );
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_where_shape_condition_rank2() {
+        let node = WhereNodeBuilder::new("where1")
+            .input_shape("condition", 3)
+            .input_tensor("x", 2, DType::F32)
+            .input_tensor("y", 2, DType::F32)
+            .output_tensor("output", 2, DType::F32)
+            .build();
+        let code = codegen_forward_default(&node);
+        assert_snapshot!(code, @r"
+        pub fn forward(&self, condition: [i64; 3], x: Tensor<2>, y: Tensor<2>) -> Tensor<2> {
+            let output = y
+                .mask_where(
+                    Tensor::<
+                        1,
+                        burn::tensor::Bool,
+                    >::from_data(
+                            burn::tensor::TensorData::from(condition.map(|v| v != 0)),
+                            (
+                                self.device(),
+                                burn::tensor::DType::Bool(burn::tensor::BoolStore::Native),
+                            ),
+                        )
+                        .unsqueeze_dims(&[0isize]),
+                    x,
+                );
             output
         }
         ");
