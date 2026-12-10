@@ -612,6 +612,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/range/range_float_mixed.onnx")
         .input("tests/range/range_float_runtime.onnx")
         .input("tests/range/range_float_static.onnx")
+        .input("tests/range/range_half.onnx")
         .input("tests/range/range_int16.onnx")
         .input("tests/range/range_int32_mixed.onnx")
         .input("tests/range/range_mixed.onnx")

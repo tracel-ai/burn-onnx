@@ -59,6 +59,7 @@ impl TensorDataExt for burn_tensor::TensorData {
                 let val = self.as_slice::<half::f16>()?[0];
                 Ok(f32::from(val) as f64)
             }
+            DType::BF16 => Ok(self.as_slice::<half::bf16>()?[0].to_f64()),
             DType::F32 => Ok(self.as_slice::<f32>()?[0] as f64),
             DType::F64 => Ok(self.as_slice::<f64>()?[0]),
             DType::I32 => Ok(self.as_slice::<i32>()?[0] as f64),
