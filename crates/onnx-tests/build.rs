@@ -373,6 +373,7 @@ fn add_all_inputs(model_gen: &mut ModelGen) {
         .input("tests/gathernd/gathernd_3d.onnx")
         .input("tests/gathernd/gathernd_batch1.onnx")
         .input("tests/gathernd/gathernd_neg_idx.onnx")
+        .input("tests/gathernd/gathernd_output_rank.onnx")
         .input("tests/gathernd/gathernd_partial.onnx")
         .input("tests/gelu/gelu.onnx")
         .input("tests/gelu/gelu_tanh.onnx")
