@@ -39,6 +39,8 @@ include_simplified_models!(
     simplify_pad_from_constants,
     simplify_ones_times_minus_one,
     simplify_expand_minus_one_sizes,
+    simplify_expand_constant_sizes,
+    simplify_expand_runtime_sizes,
     simplify_ones_cumsum_positions
 );
 
@@ -937,6 +939,44 @@ mod tests {
         out.to_data()
             .assert_eq(&TensorData::from([row, row]), false);
         assert_eq!(out.to_data(), u.forward(x, y).to_data());
+    }
+
+    #[test]
+    fn expand_constant_sizes() {
+        let device = Default::default();
+        // `Model::default()` loads constants from the bpk; `new` would zero them.
+        let s = simplified::simplify_expand_constant_sizes::Model::default();
+        let u = unsimplified::simplify_expand_constant_sizes::Model::default();
+        let x = Tensor::<3>::from_floats([[[1., 2., 3.]]], &device);
+        let out = s.forward(x.clone());
+        out.to_data()
+            .assert_eq(&TensorData::from([[[1f32, 2., 3.]], [[1., 2., 3.]]]), false);
+        assert_eq!(out.to_data(), u.forward(x).to_data());
+    }
+
+    #[test]
+    fn codegen_expand_constant_sizes() {
+        let s = simplified_source::simplify_expand_constant_sizes();
+        let u = unsimplified_source::simplify_expand_constant_sizes();
+        assert_codegen_differs(s, u, "expand_constant_sizes");
+        // The target shape is constant, so it must not be read back from the device
+        let forward = extract_forward(s);
+        assert!(!forward.contains("to_data"), "{forward}");
+        assert!(!forward.contains("mask_where"), "{forward}");
+    }
+
+    #[test]
+    fn expand_runtime_sizes() {
+        let device = Default::default();
+        let s = simplified::simplify_expand_runtime_sizes::Model::default();
+        let u = unsimplified::simplify_expand_runtime_sizes::Model::default();
+        let x = Tensor::<3>::from_floats([[[1., 2., 3.]]], &device);
+        for (sizes, dims) in [([2, -1, -1], [2, 1, 3]), ([-1, 4, 3], [1, 4, 3])] {
+            let sizes = Tensor::<1, Int>::from_ints(sizes, &device);
+            let out = s.forward(x.clone(), sizes.clone());
+            assert_eq!(out.dims(), dims);
+            assert_eq!(out.to_data(), u.forward(x.clone(), sizes).to_data());
+        }
     }
 
     #[test]
