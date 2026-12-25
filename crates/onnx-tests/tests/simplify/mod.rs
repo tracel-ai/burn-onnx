@@ -794,36 +794,11 @@ mod tests {
         let u = unsimplified_source::simplify_expand_shape_chain();
         assert_codegen_differs(s, u, "expand_shape_chain");
         // The folded Concat stays a Shape array, and with Shape(target) folded the whole
-        // -1 fixup runs on host arrays
+        // -1 fixup is constant, so Expand gets a literal shape
         insta::assert_snapshot!(extract_forward(s), @r"
         pub fn forward(&self, x: Tensor<2>, y: Tensor<2>) -> Tensor<2> {
-                let concat1_out1: [i64; 2] = [1i64, 3i64];
-                let constantofshape1_out1: [i64; 2] = [1i64, 1i64];
-                let mul1_out1: [i64; 2] = [-1i64, -1i64];
-                let equal1_out1 = {
-                    let __lhs = concat1_out1;
-                    let __rhs = mul1_out1;
-                    core::array::from_fn::<
-                        i64,
-                        2usize,
-                        _,
-                    >(|__i| if __lhs[__i] == __rhs[__i] { 1i64 } else { 0i64 })
-                };
-                let where1_out1 = {
-                    let mut result = concat1_out1;
-                    for (i, (cond_item, x_item)) in equal1_out1
-                        .iter()
-                        .zip(constantofshape1_out1.iter())
-                        .enumerate()
-                    {
-                        if *cond_item != 0 {
-                            result[i] = *x_item;
-                        }
-                    }
-                    result
-                };
                 let expand1_out1 = {
-                    let onnx_shape: [i64; 2usize] = where1_out1;
+                    let onnx_shape: [i64; 2usize] = [1, 3];
                     let input_dims = x.dims();
                     let mut shape = onnx_shape;
                     #[allow(clippy::needless_range_loop)]
@@ -971,8 +946,11 @@ mod tests {
         let s = simplified::simplify_expand_runtime_sizes::Model::default();
         let u = unsimplified::simplify_expand_runtime_sizes::Model::default();
         let x = Tensor::<3>::from_floats([[[1., 2., 3.]]], &device);
-        for (sizes, dims) in [([2, -1, -1], [2, 1, 3]), ([-1, 4, 3], [1, 4, 3])] {
-            let sizes = Tensor::<1, Int>::from_ints(sizes, &device);
+        for (sizes, dims) in [([2i64, -1, -1], [2, 1, 3]), ([-1, 4, 3], [1, 4, 3])] {
+            let sizes = Tensor::<1, Int>::from_data(
+                TensorData::from(sizes),
+                (&device, burn::tensor::DType::I64),
+            );
             let out = s.forward(x.clone(), sizes.clone());
             assert_eq!(out.dims(), dims);
             assert_eq!(out.to_data(), u.forward(x.clone(), sizes).to_data());
