@@ -175,41 +175,8 @@ fn try_evaluate(node: &RawNode) -> Option<(TensorData, ArgType)> {
                 ArgType::ScalarNative(DType::I64),
             ))
         }
-        NodeType::Equal => {
-            let lhs_data = node.inputs.first()?.value()?;
-            let rhs_data = node.inputs.get(1)?.value()?;
-            if lhs_data.dtype() != DType::I64 || rhs_data.dtype() != DType::I64 {
-                return None;
-            }
-            let lhs = lhs_data.to_i64_vec().ok()?;
-            let rhs = rhs_data.to_i64_vec().ok()?;
-            if lhs.len() != 1 || rhs.len() != 1 {
-                return None;
-            }
-            if let ArgType::Shape(len) = node.outputs.first()?.ty {
-                return Some((
-                    TensorData::new(vec![i64::from(lhs[0] == rhs[0])], vec![len]),
-                    ArgType::Shape(len),
-                ));
-            }
-            // One element is not necessarily a scalar. Preserve the broadcast
-            // rank so consumers inferred before folding still receive tensor masks.
-            let rank = lhs_data.shape().len().max(rhs_data.shape().len());
-            let dtype = DType::Bool(crate::ir::BoolStore::Native);
-            let ty = if rank == 0 {
-                ArgType::ScalarNative(dtype)
-            } else {
-                ArgType::Tensor(crate::ir::TensorType {
-                    dtype,
-                    rank,
-                    static_shape: Some(vec![Some(1); rank]),
-                })
-            };
-            Some((
-                TensorData::new(vec![lhs[0] == rhs[0]], vec![1usize; rank]),
-                ty,
-            ))
-        }
+        NodeType::Equal => eval_equal(node),
+        NodeType::Where => eval_where(node),
         NodeType::Add => eval_binary(node, BinaryOp::Add),
         NodeType::Sub => eval_binary(node, BinaryOp::Sub),
         NodeType::Mul => eval_binary(node, BinaryOp::Mul),
@@ -224,6 +191,102 @@ fn try_evaluate(node: &RawNode) -> Option<(TensorData, ArgType)> {
         NodeType::Transpose => eval_transpose(node),
         _ => None,
     }
+}
+
+/// Result shape of an elementwise op on constants that each hold either one element or
+/// the whole result (ranks right-aligned). Any other broadcast returns `None`.
+fn elementwise_shape(inputs: &[&TensorData]) -> Option<Vec<usize>> {
+    let rank = inputs.iter().map(|data| data.shape().len()).max()?;
+    let mut result: Option<Vec<usize>> = None;
+    for data in inputs.iter().filter(|data| data.num_elements() != 1) {
+        let mut dims = vec![1; rank - data.shape().len()];
+        dims.extend(data.shape().iter().copied());
+        if result.as_ref().is_some_and(|shape| *shape != dims) {
+            return None;
+        }
+        result = Some(dims);
+    }
+    // One element is not necessarily a scalar. Preserve the broadcast
+    // rank so consumers inferred before folding still receive tensors.
+    Some(result.unwrap_or_else(|| vec![1; rank]))
+}
+
+/// Type of a folded constant with the given shape.
+fn constant_type(dtype: DType, shape: &[usize]) -> ArgType {
+    if shape.is_empty() {
+        ArgType::ScalarNative(dtype)
+    } else {
+        ArgType::Tensor(crate::ir::TensorType {
+            dtype,
+            rank: shape.len(),
+            static_shape: Some(shape.iter().map(|&d| Some(d)).collect()),
+        })
+    }
+}
+
+/// Evaluate Equal on int64 constants.
+fn eval_equal(node: &RawNode) -> Option<(TensorData, ArgType)> {
+    let lhs_data = node.inputs.first()?.value()?;
+    let rhs_data = node.inputs.get(1)?.value()?;
+    if lhs_data.dtype() != DType::I64 || rhs_data.dtype() != DType::I64 {
+        return None;
+    }
+    let shape = elementwise_shape(&[&lhs_data, &rhs_data])?;
+    let lhs = lhs_data.to_i64_vec().ok()?;
+    let rhs = rhs_data.to_i64_vec().ok()?;
+    let equal =
+        (0..shape.iter().product()).map(|i| broadcast_get(&lhs, i) == broadcast_get(&rhs, i));
+
+    // A comparison of shapes stores its booleans as int64
+    if let ArgType::Shape(len) = node.outputs.first()?.ty {
+        if shape != [len] {
+            return None;
+        }
+        let data = TensorData::new(equal.map(i64::from).collect::<Vec<_>>(), shape);
+        return Some((data, ArgType::Shape(len)));
+    }
+    let ty = constant_type(DType::Bool(crate::ir::BoolStore::Native), &shape);
+    Some((TensorData::new(equal.collect::<Vec<_>>(), shape), ty))
+}
+
+/// Evaluate Where on an all-constant condition and int64 branches.
+///
+/// `torch.onnx.export` emits `Where(Equal(sizes, -1), 1, sizes)` for `expand(-1, ...)`.
+/// Folding it gives Expand a static shape instead of one read back from the device.
+fn eval_where(node: &RawNode) -> Option<(TensorData, ArgType)> {
+    let [condition, x, y] = node.inputs.as_slice() else {
+        return None;
+    };
+    let (cond_data, x_data, y_data) = (condition.value()?, x.value()?, y.value()?);
+    if x_data.dtype() != DType::I64 || y_data.dtype() != DType::I64 {
+        return None;
+    }
+    let shape = elementwise_shape(&[&cond_data, &x_data, &y_data])?;
+    // Consumers were typed against the inferred output, so the folded value must match it
+    let matches_inferred = match &node.outputs.first()?.ty {
+        ArgType::Shape(len) => shape == [*len],
+        inferred => shape.len() == inferred.rank(),
+    };
+    if !matches_inferred {
+        return None;
+    }
+
+    let cond: Vec<bool> = if condition.ty.is_shape() {
+        let flags = cond_data.to_i64_vec().ok()?;
+        flags.into_iter().map(|flag| flag != 0).collect()
+    } else {
+        cond_data.as_slice::<bool>().ok()?.to_vec()
+    };
+    let x = x_data.to_i64_vec().ok()?;
+    let y = y_data.to_i64_vec().ok()?;
+    let result: Vec<i64> = (0..shape.iter().product())
+        .map(|i| broadcast_get(if broadcast_get(&cond, i) { &x } else { &y }, i))
+        .collect();
+    let ty = match &node.outputs.first()?.ty {
+        ArgType::Shape(len) => ArgType::Shape(*len),
+        _ => constant_type(DType::I64, &shape),
+    };
+    Some((TensorData::new(result, shape), ty))
 }
 
 enum BinaryOp {
@@ -1732,5 +1795,98 @@ mod tests {
             assert_eq!(data.to_i64_vec().unwrap(), vec![expected]);
             assert!(matches!(ty, ArgType::Shape(1)));
         }
+    }
+
+    fn bool_tensor_out(name: &str, rank: usize) -> Argument {
+        dynamic_tensor_out(name, DType::Bool(crate::ir::BoolStore::Native), rank)
+    }
+
+    #[test]
+    fn equal_constant_vectors_folded() {
+        for rhs in [const_i64_vec("b", &[-1, -1, -1]), const_i64_scalar("b", -1)] {
+            let node = raw_node(
+                "equal",
+                NodeType::Equal,
+                vec![const_i64_vec("a", &[2, -1, -1]), rhs],
+                vec![bool_tensor_out("out", 1)],
+            );
+            let (data, ty) = try_evaluate(&node).unwrap();
+            assert_eq!(data.shape().as_slice(), &[3]);
+            assert_eq!(data.as_slice::<bool>().unwrap(), &[false, true, true]);
+            assert!(matches!(ty, ArgType::Tensor(t) if t.static_shape == Some(vec![Some(3)])));
+        }
+    }
+
+    #[test]
+    fn equal_general_broadcast_not_folded() {
+        let node = raw_node(
+            "equal",
+            NodeType::Equal,
+            vec![const_i64_vec("a", &[1, 2]), const_i64_vec("b", &[1, 2, 3])],
+            vec![bool_tensor_out("out", 1)],
+        );
+        assert!(try_evaluate(&node).is_none());
+    }
+
+    /// `Where(Equal(sizes, -1), 1, sizes)`, the -1 fixup torch.onnx.export emits for expand.
+    fn minus_one_fixup(sizes: Argument) -> Vec<RawNode> {
+        vec![
+            raw_node(
+                "equal",
+                NodeType::Equal,
+                vec![sizes.clone(), const_i64_vec("negs", &[-1, -1, -1])],
+                vec![bool_tensor_out("is_neg", 1)],
+            ),
+            raw_node(
+                "where",
+                NodeType::Where,
+                vec![
+                    bool_tensor_out("is_neg", 1),
+                    const_i64_vec("ones", &[1, 1, 1]),
+                    sizes,
+                ],
+                vec![dynamic_tensor_out("shape", DType::I64, 1)],
+            ),
+        ]
+    }
+
+    #[test]
+    fn where_on_constant_equal_folded() {
+        let state = test_state();
+        let nodes = minus_one_fixup(const_i64_vec("sizes", &[2, -1, -1]));
+        // Equal folds first; Where sees its constant mask on the next iteration
+        let nodes = fold_constants(nodes, &mut [], &state);
+        let nodes = fold_constants(nodes, &mut [], &state);
+        assert_eq!(nodes[1].node_type, NodeType::Constant);
+        let shape = nodes[1].outputs[0].value().unwrap();
+        assert_eq!(shape.to_i64_vec().unwrap(), vec![2, 1, 1]);
+    }
+
+    #[test]
+    fn where_on_runtime_sizes_not_folded() {
+        let state = test_state();
+        let nodes = minus_one_fixup(dynamic_tensor_out("sizes", DType::I64, 1));
+        let nodes = fold_constants(nodes, &mut [], &state);
+        let nodes = fold_constants(nodes, &mut [], &state);
+        assert_eq!(nodes[0].node_type, NodeType::Equal);
+        assert_eq!(nodes[1].node_type, NodeType::Where);
+    }
+
+    #[test]
+    fn where_reads_shape_typed_condition() {
+        // Shape comparisons store their booleans as int64
+        let node = raw_node(
+            "where",
+            NodeType::Where,
+            vec![
+                const_i64_vec("cond", &[0, 1]),
+                const_i64_vec("x", &[1, 1]),
+                const_i64_vec("y", &[4, -1]),
+            ],
+            vec![shape_out("out", 2)],
+        );
+        let (data, ty) = try_evaluate(&node).unwrap();
+        assert_eq!(data.to_i64_vec().unwrap(), vec![4, 1]);
+        assert!(matches!(ty, ArgType::Shape(2)));
     }
 }
