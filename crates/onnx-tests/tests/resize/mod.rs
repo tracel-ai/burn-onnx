@@ -16,6 +16,7 @@ include_models!(
     resize_keep_aspect_ratio_static,
     resize_keep_aspect_ratio_runtime,
     resize_keep_aspect_ratio_halfway,
+    resize_nearest_rounding,
     resize_chained,
     resize_chained_unknown_shape
 );
@@ -541,6 +542,40 @@ mod tests {
 
         assert_eq!(y_static.dims(), [1, 1, 15, 29]);
         assert_eq!(y_runtime.dims(), [1, 1, 15, 29]);
+    }
+
+    #[test]
+    fn resize_nearest_rounding() {
+        // Expected values from resize_nearest_rounding.py (ONNX Runtime). Default half_pixel
+        // coordinates with round_prefer_floor; not_larger samples with the common scale 0.4.
+        let device = Default::default();
+        let model = resize_nearest_rounding::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/resize_nearest_rounding.bpk"),
+            &device,
+        );
+        let input = Tensor::<1, burn::tensor::Int>::arange(0..20, &device)
+            .float()
+            .cast(burn::tensor::DType::F32)
+            .reshape([1, 1, 5, 4]);
+        let sizes = Tensor::<1, burn::tensor::Int>::from_ints([2, 4], &device);
+
+        let (y_sizes, y_scales, y_not_larger) = model.forward(input, sizes);
+
+        y_sizes.to_data().assert_eq(
+            &TensorData::from([[[[4.0f32, 5.0, 7.0], [12.0, 13.0, 15.0]]]]),
+            true,
+        );
+        y_scales.to_data().assert_eq(
+            &TensorData::from([[[
+                [0.0f32, 0.0, 1.0, 2.0, 2.0, 3.0],
+                [8.0, 8.0, 9.0, 10.0, 10.0, 11.0],
+                [12.0, 12.0, 13.0, 14.0, 14.0, 15.0],
+            ]]]),
+            true,
+        );
+        y_not_larger
+            .to_data()
+            .assert_eq(&TensorData::from([[[[5.0f32, 7.0], [13.0, 15.0]]]]), true);
     }
 
     #[test]

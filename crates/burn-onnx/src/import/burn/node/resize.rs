@@ -104,6 +104,11 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
     fn forward(&self, scope: &mut ScopeAtPosition<'_>) -> TokenStream {
         use onnx_ir::node::resize::{KeepAspectRatioPolicy, ResizeScales, ResizeSizes};
 
+        // Before scope.arg, which counts a use of the input
+        if needs_nearest_indices(&self.config) {
+            return forward_nearest_indices(self, scope);
+        }
+
         let input_arg = self.inputs.first().unwrap();
         let input = scope.arg(input_arg);
         let output = arg_to_ident(self.outputs.first().unwrap());
@@ -174,42 +179,6 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                     // computes the target size, so none can shadow the input read afterwards.
                     // burn's interpolate samples with out/in per axis, not the common scale, so
                     // values differ from ONNX when rounding makes them differ (#546).
-                    let read_sizes = match &sizes_arg.ty {
-                        ArgType::Shape(_) => {
-                            let sizes_name = arg_to_ident(sizes_arg);
-                            quote! { let (input_dims, sizes) = (#input.dims(), #sizes_name); }
-                        }
-                        ArgType::Tensor(_) => {
-                            let sizes_name = scope.arg(sizes_arg);
-                            quote! {
-                                let (input_dims, sizes_data) =
-                                    (#input.dims(), #sizes_name.to_data().convert::<i64>());
-                                let sizes = sizes_data.as_slice::<i64>().unwrap();
-                            }
-                        }
-                        _ => panic!("Runtime resize sizes must be Shape or Tensor"),
-                    };
-                    let listed: Vec<(usize, usize)> = match &self.config.axes {
-                        Some(axes) => axes.iter().copied().enumerate().collect(),
-                        None => (0..4).map(|dim| (dim, dim)).collect(),
-                    };
-                    let ratios = listed.iter().map(|&(pos, dim)| {
-                        let (pos, dim) = (
-                            proc_macro2::Literal::usize_unsuffixed(pos),
-                            proc_macro2::Literal::usize_unsuffixed(dim),
-                        );
-                        quote! { (sizes[#pos] as i128, input_dims[#dim] as i128) }
-                    });
-                    let compare = match policy {
-                        KeepAspectRatioPolicy::NotLarger => quote! { <= },
-                        _ => quote! { >= },
-                    };
-                    let unchanged = listed.iter().filter(|&&(_, dim)| dim < 2).map(|&(_, dim)| {
-                        let message =
-                            format!("Resize: keep_aspect_ratio_policy would resize axis {dim}");
-                        let dim = proc_macro2::Literal::usize_unsuffixed(dim);
-                        quote! { assert!(resize(input_dims[#dim]) == input_dims[#dim], #message); }
-                    });
                     let adjusted = |pos: Option<usize>, dim: usize| {
                         let dim = proc_macro2::Literal::usize_unsuffixed(dim);
                         match pos {
@@ -219,18 +188,11 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                     };
                     let (target_height, target_width) =
                         (adjusted(height_pos, 2), adjusted(width_pos, 3));
+                    let common_scale = common_scale(&self.config, &input, sizes_arg, scope);
                     return quote! {
                         let #output = {
                             let [target_height, target_width] = {
-                                #read_sizes
-                                let (num, den) = [#(#ratios),*]
-                                    .into_iter()
-                                    .reduce(|a, b| if a.0 * b.1 #compare b.0 * a.1 { a } else { b })
-                                    .unwrap();
-                                let resize = |size: usize| {
-                                    (2 * num * size as i128 + den).div_euclid(2 * den) as usize
-                                };
-                                #(#unchanged)*
+                                #common_scale
                                 [#target_height, #target_width]
                             };
                             burn::tensor::module::interpolate(
@@ -331,6 +293,240 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
     }
 }
 
+/// Bind `input_dims` and `sizes`, the runtime `sizes` input of a Resize.
+fn read_sizes(
+    input: &TokenStream,
+    sizes_arg: &Argument,
+    scope: &mut ScopeAtPosition<'_>,
+) -> TokenStream {
+    match &sizes_arg.ty {
+        ArgType::Shape(_) => {
+            let sizes_name = arg_to_ident(sizes_arg);
+            quote! { let (input_dims, sizes) = (#input.dims(), #sizes_name); }
+        }
+        ArgType::Tensor(_) => {
+            let sizes_name = scope.arg(sizes_arg);
+            quote! {
+                let (input_dims, sizes_data) =
+                    (#input.dims(), #sizes_name.to_data().convert::<i64>());
+                let sizes = sizes_data.as_slice::<i64>().unwrap();
+            }
+        }
+        _ => panic!("Runtime resize sizes must be Shape or Tensor"),
+    }
+}
+
+/// Bind the common scale of a runtime keep_aspect_ratio_policy as the fraction `num / den`,
+/// and `resize`, which applies it to an input size.
+fn common_scale(
+    config: &onnx_ir::node::resize::ResizeConfig,
+    input: &TokenStream,
+    sizes_arg: &Argument,
+    scope: &mut ScopeAtPosition<'_>,
+) -> TokenStream {
+    use onnx_ir::node::resize::KeepAspectRatioPolicy;
+
+    let read_sizes = read_sizes(input, sizes_arg, scope);
+    let listed: Vec<(usize, usize)> = match &config.axes {
+        Some(axes) => axes.iter().copied().enumerate().collect(),
+        None => (0..4).map(|dim| (dim, dim)).collect(),
+    };
+    let ratios = listed.iter().map(|&(pos, dim)| {
+        let (pos, dim) = (
+            proc_macro2::Literal::usize_unsuffixed(pos),
+            proc_macro2::Literal::usize_unsuffixed(dim),
+        );
+        quote! { (sizes[#pos] as i128, input_dims[#dim] as i128) }
+    });
+    let compare = match config.keep_aspect_ratio_policy {
+        KeepAspectRatioPolicy::NotLarger => quote! { <= },
+        _ => quote! { >= },
+    };
+    let unchanged = listed.iter().filter(|&&(_, dim)| dim < 2).map(|&(_, dim)| {
+        let message = format!("Resize: keep_aspect_ratio_policy would resize axis {dim}");
+        let dim = proc_macro2::Literal::usize_unsuffixed(dim);
+        quote! { assert!(resize(input_dims[#dim]) == input_dims[#dim], #message); }
+    });
+    quote! {
+        #read_sizes
+        let (num, den) = [#(#ratios),*]
+            .into_iter()
+            .reduce(|a, b| if a.0 * b.1 #compare b.0 * a.1 { a } else { b })
+            .unwrap();
+        let resize = |size: usize| {
+            (2 * num * size as i128 + den).div_euclid(2 * den) as usize
+        };
+        #(#unchanged)*
+    }
+}
+
+/// Whether a nearest Resize samples in a way burn's `interpolate` cannot express, so that
+/// `forward` computes the source indices itself. Burn only has asymmetric/floor (`Nearest`)
+/// and half_pixel/round_prefer_ceil (`NearestExact`).
+fn needs_nearest_indices(config: &onnx_ir::node::resize::ResizeConfig) -> bool {
+    use onnx_ir::node::resize::{CoordinateTransformMode, NearestMode, ResizeMode};
+
+    config.mode == ResizeMode::Nearest
+        && config.exclude_outside == 0
+        && match config.coordinate_transformation_mode {
+            CoordinateTransformMode::HalfPixel => {
+                config.nearest_mode != NearestMode::RoundPreferCeil
+            }
+            CoordinateTransformMode::Asymmetric => config.nearest_mode != NearestMode::Floor,
+            CoordinateTransformMode::AlignCorners => true,
+            _ => false,
+        }
+}
+
+/// Nearest Resize as one `select` per resized axis, with the source indices computed on
+/// the host from the ONNX coordinate and rounding formulas.
+///
+/// Each axis is `(dim, size, num, den)`: `num / den` is the input step per output element,
+/// kept as a fraction so that f64 represents halfway positions exactly. It is `in / out`
+/// for sizes, `1 / scale` for scales and the inverse of the common scale for
+/// keep_aspect_ratio_policy. The temporaries reading the inputs live in the block before
+/// `into_iter`, so none can shadow the data input.
+fn forward_nearest_indices(
+    node: &onnx_ir::node::resize::ResizeNode,
+    scope: &mut ScopeAtPosition<'_>,
+) -> TokenStream {
+    use onnx_ir::node::resize::{
+        CoordinateTransformMode, KeepAspectRatioPolicy, NearestMode, ResizeScales, ResizeSizes,
+    };
+    use proc_macro2::Literal;
+
+    let config = &node.config;
+    let input_arg = node.inputs.first().unwrap();
+    let input = scope.arg(input_arg);
+    let output = arg_to_ident(node.outputs.first().unwrap());
+    let rank = input_arg.ty.rank();
+    let policy = config.keep_aspect_ratio_policy;
+
+    // onnx-ir already applied the policy to constant sizes and only keeps the rounded
+    // result, not the common scale the coordinates depend on
+    if policy != KeepAspectRatioPolicy::Stretch
+        && matches!(config.sizes, Some(ResizeSizes::Static(_)))
+        && config.coordinate_transformation_mode != CoordinateTransformMode::AlignCorners
+    {
+        let message = format!(
+            "Resize node '{}': nearest interpolation with {:?} coordinates, {:?} rounding, constant sizes and keep_aspect_ratio_policy {policy:?} is not supported",
+            node.name, config.coordinate_transformation_mode, config.nearest_mode
+        );
+        return quote! { let #output = compile_error!(#message); };
+    }
+
+    // Spatial axes with their position in the runtime values. With `axes` the values only
+    // cover the listed axes, in that order; an unlisted axis is left unchanged.
+    let spatial = (2..rank).filter_map(|dim| {
+        let pos = match &config.axes {
+            Some(axes) => axes.iter().position(|&axis| axis == dim)?,
+            None => dim,
+        };
+        Some((
+            Literal::usize_unsuffixed(dim),
+            Literal::usize_unsuffixed(pos),
+        ))
+    });
+    let from_size = |dim: &Literal, size: TokenStream| quote! { (#dim, #size, input_dims[#dim] as f64, #size as f64) };
+    let from_scale = |dim: &Literal, scale: TokenStream| {
+        quote! { (#dim, (input_dims[#dim] as f64 * #scale) as usize, 1.0, #scale) }
+    };
+
+    let axes = match (&config.sizes, &config.scales) {
+        (Some(ResizeSizes::Static(sizes)), _) => {
+            let axes = (2..rank)
+                .zip(sizes)
+                .map(|(dim, size)| from_size(&Literal::usize_unsuffixed(dim), size.to_tokens()));
+            quote! { let input_dims = #input.dims(); [#(#axes),*] }
+        }
+        (_, Some(ResizeScales::Static(scales))) => {
+            let axes = (2..rank).zip(scales).map(|(dim, &scale)| {
+                let scale = Literal::f64_unsuffixed(f64::from(scale));
+                from_scale(&Literal::usize_unsuffixed(dim), quote! { #scale })
+            });
+            quote! { let input_dims = #input.dims(); [#(#axes),*] }
+        }
+        (Some(ResizeSizes::Runtime(sizes_ref)), _) => {
+            let sizes_arg = &node.inputs[sizes_ref.input_index];
+            if policy != KeepAspectRatioPolicy::Stretch {
+                let axes = spatial.map(|(dim, _)| {
+                    quote! { (#dim, resize(input_dims[#dim]), den as f64, num as f64) }
+                });
+                let common_scale = common_scale(config, &input, sizes_arg, scope);
+                quote! { #common_scale [#(#axes),*] }
+            } else {
+                let read = read_sizes(&input, sizes_arg, scope);
+                let axes =
+                    spatial.map(|(dim, pos)| from_size(&dim, quote! { sizes[#pos] as usize }));
+                quote! { #read [#(#axes),*] }
+            }
+        }
+        (_, Some(ResizeScales::Runtime(scales_ref))) => {
+            let scales_arg = &node.inputs[scales_ref.input_index];
+            let read = match &scales_arg.ty {
+                ArgType::Shape(_) => {
+                    let scales = arg_to_ident(scales_arg);
+                    quote! { let (input_dims, scales) = (#input.dims(), #scales); }
+                }
+                _ => {
+                    let scales = scope.arg(scales_arg);
+                    quote! {
+                        let (input_dims, scales_data) =
+                            (#input.dims(), #scales.to_data().convert::<f32>());
+                        let scales = scales_data.as_slice::<f32>().unwrap();
+                    }
+                }
+            };
+            let axes = spatial.map(|(dim, pos)| from_scale(&dim, quote! { scales[#pos] as f64 }));
+            quote! { #read [#(#axes),*] }
+        }
+        // onnx-ir rejects a Resize without scales or sizes
+        (None, None) => quote! { compile_error!("Resize requires either sizes or scales") },
+    };
+
+    // Position in the input of output element `i`
+    let position = match config.coordinate_transformation_mode {
+        CoordinateTransformMode::Asymmetric => quote! { i as f64 * num / den },
+        CoordinateTransformMode::AlignCorners => {
+            quote! { i as f64 * last as f64 / (size - 1).max(1) as f64 }
+        }
+        _ => quote! { (i as f64 + 0.5) * num / den - 0.5 },
+    };
+    let step = match config.coordinate_transformation_mode {
+        CoordinateTransformMode::AlignCorners => quote! { _, _ },
+        _ => quote! { num, den },
+    };
+    // f64::floor and f64::ceil need std. The cast truncates and saturates at 0, which is
+    // floor once clamped to the input; ceil adds 1 when the cast dropped a fraction.
+    let ceil = quote! { floor + usize::from((floor as f64) < position) };
+    let (position, nearest) = match config.nearest_mode {
+        NearestMode::Floor => (position, quote! { floor }),
+        NearestMode::Ceil => (position, ceil),
+        NearestMode::RoundPreferCeil => (quote! { #position + 0.5 }, quote! { floor }),
+        NearestMode::RoundPreferFloor => (quote! { #position - 0.5 }, ceil),
+    };
+
+    quote! {
+        let #output = { #axes }
+            .into_iter()
+            .fold(#input, |tensor, (dim, size, #step)| {
+                let last = tensor.dims()[dim].saturating_sub(1);
+                let indices = (0..size)
+                    .map(|i| {
+                        let position = #position;
+                        let floor = position as usize;
+                        (#nearest).min(last) as i64
+                    })
+                    .collect::<alloc::vec::Vec<_>>();
+                let indices = Tensor::<1, burn::tensor::Int>::from_data(
+                    burn::tensor::TensorData::from(indices.as_slice()),
+                    (&tensor.device(), burn::tensor::DType::I64),
+                );
+                tensor.select(dim, indices)
+            });
+    }
+}
+
 // Both module fields and runtime calls use the same ONNX-to-Burn translation.
 fn interpolate_mode(config: &onnx_ir::node::resize::ResizeConfig) -> Result<TokenStream, String> {
     use onnx_ir::node::resize::{CoordinateTransformMode, NearestMode, ResizeMode};
@@ -350,8 +546,9 @@ fn interpolate_mode(config: &onnx_ir::node::resize::ResizeConfig) -> Result<Toke
             (CoordinateTransformMode::HalfPixel, NearestMode::RoundPreferCeil) => {
                 Ok(quote! { burn::nn::interpolate::InterpolateMode::NearestExact })
             }
-            (transform, rounding) => Err(format!(
-                "nearest interpolation with {transform:?} coordinates and {rounding:?} rounding is not supported; Burn supports Asymmetric/Floor and HalfPixel/RoundPreferCeil"
+            // HalfPixel, Asymmetric and AlignCorners take the needs_nearest_indices path
+            (transform, _) => Err(format!(
+                "nearest interpolation with {transform:?} coordinates is not supported"
             )),
         },
         ResizeMode::Linear | ResizeMode::Cubic => {
@@ -388,7 +585,7 @@ mod tests {
     use insta::assert_snapshot;
     use onnx_ir::ir::{DType, RuntimeInputRef};
     use onnx_ir::node::resize::{
-        CoordinateTransformMode, KeepAspectRatioPolicy, ResizeConfig, ResizeMode,
+        CoordinateTransformMode, KeepAspectRatioPolicy, NearestMode, ResizeConfig, ResizeMode,
         ResizeNodeBuilder, ResizeScales, ResizeSizes,
     };
 
@@ -529,6 +726,336 @@ mod tests {
         ");
     }
 
+    fn nearest_indices_node(
+        rank: usize,
+        config: ResizeConfig,
+    ) -> onnx_ir::node::resize::ResizeNode {
+        let builder = ResizeNodeBuilder::new("resize")
+            .input_tensor("x", rank, DType::F32)
+            .output_tensor("y", rank, DType::F32);
+        let builder = match (&config.scales, &config.sizes) {
+            (Some(ResizeScales::Runtime(_)), _) => builder.input_tensor("scales", 1, DType::F32),
+            (_, Some(ResizeSizes::Runtime(_))) => builder.input_tensor("sizes", 1, DType::I64),
+            _ => builder,
+        };
+        builder.config(config).build()
+    }
+
+    #[test]
+    fn nearest_indices_static_sizes() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                sizes: Some(ResizeSizes::Static(vec![2, 3])),
+                ..Default::default()
+            },
+        );
+        assert!(codegen_field_init(&node).is_empty());
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
+            let y = {
+                let input_dims = x.dims();
+                [(2, 2, input_dims[2] as f64, 2 as f64), (3, 3, input_dims[3] as f64, 3 as f64)]
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, num, den)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = (i as f64 + 0.5) * num / den - 0.5 - 0.5;
+                                let floor = position as usize;
+                                (floor + usize::from((floor as f64) < position)).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_static_scales_1d_ceil() {
+        let node = nearest_indices_node(
+            3,
+            ResizeConfig {
+                scales: Some(ResizeScales::Static(vec![0.5])),
+                coordinate_transformation_mode: CoordinateTransformMode::Asymmetric,
+                nearest_mode: NearestMode::Ceil,
+                ..Default::default()
+            },
+        );
+        assert!(codegen_field_init(&node).is_empty());
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<3>) -> Tensor<3> {
+            let y = {
+                let input_dims = x.dims();
+                [(2, (input_dims[2] as f64 * 0.5) as usize, 1.0, 0.5)]
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, num, den)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = i as f64 * num / den;
+                                let floor = position as usize;
+                                (floor + usize::from((floor as f64) < position)).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_runtime_scales_axes() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                scales: Some(ResizeScales::Runtime(RuntimeInputRef::new(
+                    "scales".into(),
+                    1,
+                ))),
+                nearest_mode: NearestMode::Floor,
+                axes: Some(vec![3]),
+                ..Default::default()
+            },
+        );
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<4>, scales: Tensor<1>) -> Tensor<4> {
+            let y = {
+                let (input_dims, scales_data) = (x.dims(), scales.to_data().convert::<f32>());
+                let scales = scales_data.as_slice::<f32>().unwrap();
+                [(3, (input_dims[3] as f64 * scales[0] as f64) as usize, 1.0, scales[0] as f64)]
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, num, den)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = (i as f64 + 0.5) * num / den - 0.5;
+                                let floor = position as usize;
+                                (floor).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_runtime_sizes_align_corners() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                sizes: Some(ResizeSizes::Runtime(RuntimeInputRef::new(
+                    "sizes".into(),
+                    1,
+                ))),
+                coordinate_transformation_mode: CoordinateTransformMode::AlignCorners,
+                nearest_mode: NearestMode::RoundPreferCeil,
+                ..Default::default()
+            },
+        );
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<4>, sizes: Tensor<1, Int>) -> Tensor<4> {
+            let y = {
+                let (input_dims, sizes_data) = (x.dims(), sizes.to_data().convert::<i64>());
+                let sizes = sizes_data.as_slice::<i64>().unwrap();
+                [
+                    (2, sizes[2] as usize, input_dims[2] as f64, sizes[2] as usize as f64),
+                    (3, sizes[3] as usize, input_dims[3] as f64, sizes[3] as usize as f64),
+                ]
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, _, _)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = i as f64 * last as f64 / (size - 1).max(1) as f64
+                                    + 0.5;
+                                let floor = position as usize;
+                                (floor).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_runtime_keep_aspect_ratio() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                sizes: Some(ResizeSizes::Runtime(RuntimeInputRef::new(
+                    "sizes".into(),
+                    1,
+                ))),
+                axes: Some(vec![2, 3]),
+                keep_aspect_ratio_policy: KeepAspectRatioPolicy::NotLarger,
+                ..Default::default()
+            },
+        );
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<4>, sizes: Tensor<1, Int>) -> Tensor<4> {
+            let y = {
+                let (input_dims, sizes_data) = (x.dims(), sizes.to_data().convert::<i64>());
+                let sizes = sizes_data.as_slice::<i64>().unwrap();
+                let (num, den) = [
+                    (sizes[0] as i128, input_dims[2] as i128),
+                    (sizes[1] as i128, input_dims[3] as i128),
+                ]
+                    .into_iter()
+                    .reduce(|a, b| if a.0 * b.1 <= b.0 * a.1 { a } else { b })
+                    .unwrap();
+                let resize = |size: usize| {
+                    (2 * num * size as i128 + den).div_euclid(2 * den) as usize
+                };
+                [
+                    (2, resize(input_dims[2]), den as f64, num as f64),
+                    (3, resize(input_dims[3]), den as f64, num as f64),
+                ]
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, num, den)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = (i as f64 + 0.5) * num / den - 0.5 - 0.5;
+                                let floor = position as usize;
+                                (floor + usize::from((floor as f64) < position)).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_static_keep_aspect_ratio_is_rejected() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                sizes: Some(ResizeSizes::Static(vec![2, 3])),
+                keep_aspect_ratio_policy: KeepAspectRatioPolicy::NotLarger,
+                ..Default::default()
+            },
+        );
+        assert_snapshot!(codegen_forward_default(&node), @r#"
+        pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
+            let y = compile_error!(
+                "Resize node 'resize': nearest interpolation with HalfPixel coordinates, RoundPreferFloor rounding, constant sizes and keep_aspect_ratio_policy NotLarger is not supported"
+            );
+            y
+        }
+        "#);
+    }
+
+    #[test]
+    fn nearest_indices_inputs_named_like_its_temporaries_are_accepted() {
+        for temporary in [
+            "input_dims",
+            "sizes",
+            "sizes_data",
+            "num",
+            "den",
+            "resize",
+            "tensor",
+            "dim",
+            "size",
+            "last",
+            "indices",
+            "position",
+            "floor",
+            "i",
+        ] {
+            for policy in [
+                KeepAspectRatioPolicy::Stretch,
+                KeepAspectRatioPolicy::NotLarger,
+            ] {
+                for (data, sizes) in [(temporary, "size_values"), ("x", temporary)] {
+                    let node = ResizeNodeBuilder::new("resize")
+                        .input_tensor(data, 4, DType::F32)
+                        .input_tensor(sizes, 1, DType::I64)
+                        .output_tensor("y", 4, DType::F32)
+                        .config(ResizeConfig {
+                            sizes: Some(ResizeSizes::Runtime(RuntimeInputRef::new(
+                                sizes.into(),
+                                1,
+                            ))),
+                            keep_aspect_ratio_policy: policy,
+                            ..Default::default()
+                        })
+                        .build();
+                    assert_eq!(
+                        shadow_check_result(&node),
+                        Ok(()),
+                        "{data}, {sizes}, {policy:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn unsupported_nearest_emits_compile_error() {
         let node = ResizeNodeBuilder::new("resize")
@@ -536,6 +1063,7 @@ mod tests {
             .output_tensor("y", 4, DType::F32)
             .config(ResizeConfig {
                 sizes: Some(ResizeSizes::Static(vec![2, 2])),
+                coordinate_transformation_mode: CoordinateTransformMode::PytorchHalfPixel,
                 ..Default::default()
             })
             .build();
@@ -543,7 +1071,7 @@ mod tests {
         assert_snapshot!(codegen_forward_default(&node), @r#"
         pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
             let y = compile_error!(
-                "Resize node 'resize': nearest interpolation with HalfPixel coordinates and RoundPreferFloor rounding is not supported; Burn supports Asymmetric/Floor and HalfPixel/RoundPreferCeil"
+                "Resize node 'resize': nearest interpolation with PytorchHalfPixel coordinates is not supported"
             );
             y
         }
