@@ -659,12 +659,10 @@ mod tests {
             values.extend(core::iter::repeat_n((c + 1) as f32, 100));
         }
         let input = Tensor::<4>::from_data(TensorData::new(values, [1, 3, 10, 10]), &device);
-        let sizes_keep_aspect =
-            Tensor::<1, burn::tensor::Int>::from_ints([1, 3, 11, 11], &device);
+        let sizes_keep_aspect = Tensor::<1, burn::tensor::Int>::from_ints([1, 3, 11, 11], &device);
         let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([2, 2, 5, 5], &device);
 
-        let (y_keep_aspect, y_stretch) =
-            model.forward(input, sizes_keep_aspect, sizes_stretch);
+        let (y_keep_aspect, y_stretch) = model.forward(input, sizes_keep_aspect, sizes_stretch);
 
         assert_eq!(y_keep_aspect.dims(), [1, 3, 11, 11]);
         let ka_channels = y_keep_aspect.slice([0..1, 0..3, 0..1, 0..1]).reshape([3]);
@@ -693,8 +691,7 @@ mod tests {
             Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 65536, 1], &device);
         let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 1, 65536], &device);
 
-        let (_y_keep_aspect, y_stretch) =
-            model.forward(input, sizes_keep_aspect, sizes_stretch);
+        let (_y_keep_aspect, y_stretch) = model.forward(input, sizes_keep_aspect, sizes_stretch);
 
         assert_eq!(y_stretch.dims(), [1, 1, 1, 65536]);
     }
