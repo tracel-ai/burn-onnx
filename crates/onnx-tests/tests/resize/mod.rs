@@ -17,6 +17,7 @@ include_models!(
     resize_keep_aspect_ratio_runtime,
     resize_keep_aspect_ratio_halfway,
     resize_nearest_rounding,
+    resize_nearest_runtime_axes,
     resize_chained,
     resize_chained_unknown_shape
 );
@@ -640,5 +641,61 @@ mod tests {
             ]]]),
             burn::tensor::Tolerance::default(),
         );
+    }
+
+    #[test]
+    fn resize_nearest_runtime_axes_omitted_keep_aspect_and_batch_channel() {
+        // Expected values from resize_nearest_runtime_axes.py (ONNX Runtime).
+        // When `axes` is omitted, keep_aspect_ratio_policy="not_smaller" with half_pixel/floor
+        // samples all axes with common scale 1.1: [1, 3, 10, 10] -> [1, 3, 11, 11] maps
+        // channels [1, 2, 3] to [1, 1, 2]. Stretch on [2, 2, 5, 5] resizes batch and channel.
+        let device = Default::default();
+        let model = resize_nearest_runtime_axes::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/resize_nearest_runtime_axes.bpk"),
+            &device,
+        );
+        let mut values = Vec::with_capacity(3 * 10 * 10);
+        for c in 0..3 {
+            values.extend(core::iter::repeat_n((c + 1) as f32, 100));
+        }
+        let input = Tensor::<4>::from_data(TensorData::new(values, [1, 3, 10, 10]), &device);
+        let sizes_keep_aspect =
+            Tensor::<1, burn::tensor::Int>::from_ints([1, 3, 11, 11], &device);
+        let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([2, 2, 5, 5], &device);
+
+        let (y_keep_aspect, y_stretch) =
+            model.forward(input, sizes_keep_aspect, sizes_stretch);
+
+        assert_eq!(y_keep_aspect.dims(), [1, 3, 11, 11]);
+        let ka_channels = y_keep_aspect.slice([0..1, 0..3, 0..1, 0..1]).reshape([3]);
+        ka_channels
+            .to_data()
+            .assert_eq(&TensorData::from([1.0f32, 1.0, 2.0]), true);
+
+        assert_eq!(y_stretch.dims(), [2, 2, 5, 5]);
+        let st_channels = y_stretch.slice([0..2, 0..2, 0..1, 0..1]).reshape([2, 2]);
+        st_channels
+            .to_data()
+            .assert_eq(&TensorData::from([[1.0f32, 2.0], [1.0, 2.0]]), true);
+    }
+
+    #[test]
+    fn resize_nearest_runtime_shrink_before_expand() {
+        // Shrinking axis 2 (65536 -> 1) must run before expanding axis 3 (1 -> 65536);
+        // expanding first would try to allocate a 65536x65536 intermediate (~16 GiB).
+        let device = Default::default();
+        let model = resize_nearest_runtime_axes::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/resize_nearest_runtime_axes.bpk"),
+            &device,
+        );
+        let input = Tensor::<4>::ones([1, 1, 65536, 1], &device);
+        let sizes_keep_aspect =
+            Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 65536, 1], &device);
+        let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 1, 65536], &device);
+
+        let (_y_keep_aspect, y_stretch) =
+            model.forward(input, sizes_keep_aspect, sizes_stretch);
+
+        assert_eq!(y_stretch.dims(), [1, 1, 1, 65536]);
     }
 }
