@@ -188,7 +188,8 @@ impl NodeCodegen for onnx_ir::node::resize::ResizeNode {
                     };
                     let (target_height, target_width) =
                         (adjusted(height_pos, 2), adjusted(width_pos, 3));
-                    let common_scale = common_scale(&self.config, &input, sizes_arg, scope);
+                    let common_scale =
+                        common_scale(&self.config, &input, sizes_arg, scope, 4, true);
                     return quote! {
                         let #output = {
                             let [target_height, target_width] = {
@@ -323,13 +324,15 @@ fn common_scale(
     input: &TokenStream,
     sizes_arg: &Argument,
     scope: &mut ScopeAtPosition<'_>,
+    rank: usize,
+    assert_leading_unchanged: bool,
 ) -> TokenStream {
     use onnx_ir::node::resize::KeepAspectRatioPolicy;
 
     let read_sizes = read_sizes(input, sizes_arg, scope);
     let listed: Vec<(usize, usize)> = match &config.axes {
         Some(axes) => axes.iter().copied().enumerate().collect(),
-        None => (0..4).map(|dim| (dim, dim)).collect(),
+        None => (0..rank).map(|dim| (dim, dim)).collect(),
     };
     let ratios = listed.iter().map(|&(pos, dim)| {
         let (pos, dim) = (
@@ -342,11 +345,19 @@ fn common_scale(
         KeepAspectRatioPolicy::NotLarger => quote! { <= },
         _ => quote! { >= },
     };
-    let unchanged = listed.iter().filter(|&&(_, dim)| dim < 2).map(|&(_, dim)| {
-        let message = format!("Resize: keep_aspect_ratio_policy would resize axis {dim}");
-        let dim = proc_macro2::Literal::usize_unsuffixed(dim);
-        quote! { assert!(resize(input_dims[#dim]) == input_dims[#dim], #message); }
-    });
+    let unchanged: Vec<_> = if assert_leading_unchanged {
+        listed
+            .iter()
+            .filter(|&&(_, dim)| dim < 2)
+            .map(|&(_, dim)| {
+                let message = format!("Resize: keep_aspect_ratio_policy would resize axis {dim}");
+                let dim = proc_macro2::Literal::usize_unsuffixed(dim);
+                quote! { assert!(resize(input_dims[#dim]) == input_dims[#dim], #message); }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     quote! {
         #read_sizes
         let (num, den) = [#(#ratios),*]
@@ -415,9 +426,9 @@ fn forward_nearest_indices(
         return quote! { let #output = compile_error!(#message); };
     }
 
-    // Spatial axes with their position in the runtime values. With `axes` the values only
+    // Axes with their position in the runtime values. With `axes` the values only
     // cover the listed axes, in that order; an unlisted axis is left unchanged.
-    let spatial = (2..rank).filter_map(|dim| {
+    let runtime_axes = (0..rank).filter_map(|dim| {
         let pos = match &config.axes {
             Some(axes) => axes.iter().position(|&axis| axis == dim)?,
             None => dim,
@@ -432,33 +443,40 @@ fn forward_nearest_indices(
         quote! { (#dim, (input_dims[#dim] as f64 * #scale) as usize, 1.0, #scale) }
     };
 
-    let axes = match (&config.sizes, &config.scales) {
+    let (setup, entries): (TokenStream, Vec<TokenStream>) = match (&config.sizes, &config.scales) {
         (Some(ResizeSizes::Static(sizes)), _) => {
-            let axes = (2..rank)
+            let entries = (2..rank)
                 .zip(sizes)
-                .map(|(dim, size)| from_size(&Literal::usize_unsuffixed(dim), size.to_tokens()));
-            quote! { let input_dims = #input.dims(); [#(#axes),*] }
+                .map(|(dim, size)| from_size(&Literal::usize_unsuffixed(dim), size.to_tokens()))
+                .collect();
+            (quote! { let input_dims = #input.dims(); }, entries)
         }
         (_, Some(ResizeScales::Static(scales))) => {
-            let axes = (2..rank).zip(scales).map(|(dim, &scale)| {
-                let scale = Literal::f64_unsuffixed(f64::from(scale));
-                from_scale(&Literal::usize_unsuffixed(dim), quote! { #scale })
-            });
-            quote! { let input_dims = #input.dims(); [#(#axes),*] }
+            let entries = (2..rank)
+                .zip(scales)
+                .map(|(dim, &scale)| {
+                    let scale = Literal::f64_unsuffixed(f64::from(scale));
+                    from_scale(&Literal::usize_unsuffixed(dim), quote! { #scale })
+                })
+                .collect();
+            (quote! { let input_dims = #input.dims(); }, entries)
         }
         (Some(ResizeSizes::Runtime(sizes_ref)), _) => {
             let sizes_arg = &node.inputs[sizes_ref.input_index];
             if policy != KeepAspectRatioPolicy::Stretch {
-                let axes = spatial.map(|(dim, _)| {
-                    quote! { (#dim, resize(input_dims[#dim]), den as f64, num as f64) }
-                });
-                let common_scale = common_scale(config, &input, sizes_arg, scope);
-                quote! { #common_scale [#(#axes),*] }
+                let entries = runtime_axes
+                    .map(|(dim, _)| {
+                        quote! { (#dim, resize(input_dims[#dim]), den as f64, num as f64) }
+                    })
+                    .collect();
+                let common_scale = common_scale(config, &input, sizes_arg, scope, rank, false);
+                (common_scale, entries)
             } else {
                 let read = read_sizes(&input, sizes_arg, scope);
-                let axes =
-                    spatial.map(|(dim, pos)| from_size(&dim, quote! { sizes[#pos] as usize }));
-                quote! { #read [#(#axes),*] }
+                let entries = runtime_axes
+                    .map(|(dim, pos)| from_size(&dim, quote! { sizes[#pos] as usize }))
+                    .collect();
+                (read, entries)
             }
         }
         (_, Some(ResizeScales::Runtime(scales_ref))) => {
@@ -477,11 +495,15 @@ fn forward_nearest_indices(
                     }
                 }
             };
-            let axes = spatial.map(|(dim, pos)| from_scale(&dim, quote! { scales[#pos] as f64 }));
-            quote! { #read [#(#axes),*] }
+            let entries = runtime_axes
+                .map(|(dim, pos)| from_scale(&dim, quote! { scales[#pos] as f64 }))
+                .collect();
+            (read, entries)
         }
         // onnx-ir rejects a Resize without scales or sizes
-        (None, None) => quote! { compile_error!("Resize requires either sizes or scales") },
+        (None, None) => {
+            return quote! { let #output = compile_error!("Resize requires either sizes or scales"); };
+        }
     };
 
     // Position in the input of output element `i`
@@ -507,7 +529,12 @@ fn forward_nearest_indices(
     };
 
     quote! {
-        let #output = { #axes }
+        let #output = {
+            #setup
+            let mut axes = [#(#entries),*];
+            axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+            axes
+        }
             .into_iter()
             .fold(#input, |tensor, (dim, size, #step)| {
                 let last = tensor.dims()[dim].saturating_sub(1);
@@ -755,7 +782,12 @@ mod tests {
         pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
             let y = {
                 let input_dims = x.dims();
-                [(2, 2, input_dims[2] as f64, 2 as f64), (3, 3, input_dims[3] as f64, 3 as f64)]
+                let mut axes = [
+                    (2, 2, input_dims[2] as f64, 2 as f64),
+                    (3, 3, input_dims[3] as f64, 3 as f64),
+                ];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
             }
                 .into_iter()
                 .fold(
@@ -800,7 +832,9 @@ mod tests {
         pub fn forward(&self, x: Tensor<3>) -> Tensor<3> {
             let y = {
                 let input_dims = x.dims();
-                [(2, (input_dims[2] as f64 * 0.5) as usize, 1.0, 0.5)]
+                let mut axes = [(2, (input_dims[2] as f64 * 0.5) as usize, 1.0, 0.5)];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
             }
                 .into_iter()
                 .fold(
@@ -848,7 +882,16 @@ mod tests {
             let y = {
                 let (input_dims, scales_data) = (x.dims(), scales.to_data().convert::<f32>());
                 let scales = scales_data.as_slice::<f32>().unwrap();
-                [(3, (input_dims[3] as f64 * scales[0] as f64) as usize, 1.0, scales[0] as f64)]
+                let mut axes = [
+                    (
+                        3,
+                        (input_dims[3] as f64 * scales[0] as f64) as usize,
+                        1.0,
+                        scales[0] as f64,
+                    ),
+                ];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
             }
                 .into_iter()
                 .fold(
@@ -896,10 +939,14 @@ mod tests {
             let y = {
                 let (input_dims, sizes_data) = (x.dims(), sizes.to_data().convert::<i64>());
                 let sizes = sizes_data.as_slice::<i64>().unwrap();
-                [
+                let mut axes = [
+                    (0, sizes[0] as usize, input_dims[0] as f64, sizes[0] as usize as f64),
+                    (1, sizes[1] as usize, input_dims[1] as f64, sizes[1] as usize as f64),
                     (2, sizes[2] as usize, input_dims[2] as f64, sizes[2] as usize as f64),
                     (3, sizes[3] as usize, input_dims[3] as f64, sizes[3] as usize as f64),
-                ]
+                ];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
             }
                 .into_iter()
                 .fold(
@@ -958,10 +1005,12 @@ mod tests {
                 let resize = |size: usize| {
                     (2 * num * size as i128 + den).div_euclid(2 * den) as usize
                 };
-                [
+                let mut axes = [
                     (2, resize(input_dims[2]), den as f64, num as f64),
                     (3, resize(input_dims[3]), den as f64, num as f64),
-                ]
+                ];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
             }
                 .into_iter()
                 .fold(
@@ -973,6 +1022,73 @@ mod tests {
                                 let position = (i as f64 + 0.5) * num / den - 0.5 - 0.5;
                                 let floor = position as usize;
                                 (floor + usize::from((floor as f64) < position)).min(last) as i64
+                            })
+                            .collect::<alloc::vec::Vec<_>>();
+                        let indices = Tensor::<
+                            1,
+                            burn::tensor::Int,
+                        >::from_data(
+                            burn::tensor::TensorData::from(indices.as_slice()),
+                            (&tensor.device(), burn::tensor::DType::I64),
+                        );
+                        tensor.select(dim, indices)
+                    },
+                );
+            y
+        }
+        ");
+    }
+
+    #[test]
+    fn nearest_indices_runtime_keep_aspect_ratio_omitted_axes() {
+        let node = nearest_indices_node(
+            4,
+            ResizeConfig {
+                sizes: Some(ResizeSizes::Runtime(RuntimeInputRef::new(
+                    "sizes".into(),
+                    1,
+                ))),
+                nearest_mode: NearestMode::Floor,
+                keep_aspect_ratio_policy: KeepAspectRatioPolicy::NotSmaller,
+                ..Default::default()
+            },
+        );
+        assert_snapshot!(codegen_forward_default(&node), @r"
+        pub fn forward(&self, x: Tensor<4>, sizes: Tensor<1, Int>) -> Tensor<4> {
+            let y = {
+                let (input_dims, sizes_data) = (x.dims(), sizes.to_data().convert::<i64>());
+                let sizes = sizes_data.as_slice::<i64>().unwrap();
+                let (num, den) = [
+                    (sizes[0] as i128, input_dims[0] as i128),
+                    (sizes[1] as i128, input_dims[1] as i128),
+                    (sizes[2] as i128, input_dims[2] as i128),
+                    (sizes[3] as i128, input_dims[3] as i128),
+                ]
+                    .into_iter()
+                    .reduce(|a, b| if a.0 * b.1 >= b.0 * a.1 { a } else { b })
+                    .unwrap();
+                let resize = |size: usize| {
+                    (2 * num * size as i128 + den).div_euclid(2 * den) as usize
+                };
+                let mut axes = [
+                    (0, resize(input_dims[0]), den as f64, num as f64),
+                    (1, resize(input_dims[1]), den as f64, num as f64),
+                    (2, resize(input_dims[2]), den as f64, num as f64),
+                    (3, resize(input_dims[3]), den as f64, num as f64),
+                ];
+                axes.sort_unstable_by_key(|&(dim, size, _, _)| size >= input_dims[dim]);
+                axes
+            }
+                .into_iter()
+                .fold(
+                    x,
+                    |tensor, (dim, size, num, den)| {
+                        let last = tensor.dims()[dim].saturating_sub(1);
+                        let indices = (0..size)
+                            .map(|i| {
+                                let position = (i as f64 + 0.5) * num / den - 0.5;
+                                let floor = position as usize;
+                                (floor).min(last) as i64
                             })
                             .collect::<alloc::vec::Vec<_>>();
                         let indices = Tensor::<
@@ -1014,6 +1130,7 @@ mod tests {
     fn nearest_indices_inputs_named_like_its_temporaries_are_accepted() {
         for temporary in [
             "input_dims",
+            "axes",
             "sizes",
             "sizes_data",
             "num",
@@ -2012,6 +2129,7 @@ mod tests {
         // the target size, which ends before the data input is passed to interpolate
         for temporary in [
             "input_dims",
+            "axes",
             "sizes",
             "sizes_data",
             "num",
