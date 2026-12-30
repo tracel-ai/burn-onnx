@@ -16,13 +16,13 @@ fn is_legacy_channel_slope(node: &PReluNode) -> bool {
     node.config.channel_slope && node.inputs[1].ty.rank() == 1
 }
 
-/// True when the slope can be held by a `burn::nn::PRelu` module, which only supports one shared
-/// value or one value per entry of axis 1. Any other slope is applied element-wise.
+/// True when the slope can be held by a `burn::nn::PRelu` module, which only supports float tensors
+/// and one shared value or one value per entry of axis 1. Any other slope is applied element-wise.
 ///
 /// ONNX broadcasts the slope, so its element count alone does not say which axis it belongs to:
 /// for a rank-4 input `[C, 1, 1]` is per channel, while `[C]` follows the last axis.
 fn uses_module(node: &PReluNode) -> bool {
-    if !slope_is_static(node) {
+    if !slope_is_static(node) || !node.inputs[1].ty.elem_type().is_float() {
         return false;
     }
     if is_legacy_channel_slope(node) {
@@ -38,6 +38,15 @@ fn uses_module(node: &PReluNode) -> bool {
         .iter()
         .enumerate()
         .all(|(i, &dim)| dim == 1 || i + leading == 1)
+}
+
+/// Shape of the parameter that holds a static slope outside the module. A scalar is stored as `[1]`.
+fn slope_param_shape(node: &PReluNode) -> Vec<usize> {
+    node.inputs[1]
+        .ty
+        .static_shape_known()
+        .filter(|shape| !shape.is_empty())
+        .unwrap_or_else(|| vec![1])
 }
 
 /// Calculate num_parameters from slope tensor's static shape.
@@ -73,23 +82,31 @@ impl NodeCodegen for PReluNode {
         if !uses_module(self) {
             // Keep the slope as a parameter in its own shape. The zeros are a placeholder until
             // the burnpack weights load.
-            let slope = &self.inputs[1].ty;
-            let rank = slope.rank().to_tokens();
-            let dtype = slope.elem_type().to_tokens();
-            let shape = slope
-                .static_shape_known()
-                .expect("a slope without a static shape uses the PRelu module")
-                .to_tokens();
-            let ty = quote! { burn::module::Param<Tensor<#rank>> };
+            let dtype = self.inputs[1].ty.elem_type();
+            let shape = slope_param_shape(self);
+            let rank = shape.len().to_tokens();
+            let shape = shape.to_tokens();
+            let dtype_tokens = dtype.to_tokens();
+            // Only float tensors can require gradients.
+            let trainable = dtype.is_float();
+            let (kind, require_grad, set_require_grad) = if trainable {
+                (
+                    quote! { #rank },
+                    quote! { require_grad },
+                    quote! { .set_require_grad(require_grad) },
+                )
+            } else {
+                (quote! { #rank, Int }, quote! { _require_grad }, quote! {})
+            };
+            let ty = quote! { burn::module::Param<Tensor<#kind>> };
             let init = quote! {
                 let #name: #ty = burn::module::Param::uninitialized(
                     burn::module::ParamId::new(),
-                    move |device, require_grad| {
-                        Tensor::<#rank>::zeros(#shape, (device, #dtype))
-                            .set_require_grad(require_grad)
+                    move |device, #require_grad| {
+                        Tensor::<#kind>::zeros(#shape, (device, #dtype_tokens)) #set_require_grad
                     },
                     device.clone(),
-                    true,
+                    #trainable,
                     #shape.into(),
                 );
             };
@@ -110,6 +127,10 @@ impl NodeCodegen for PReluNode {
         if slope_is_static(self) && !uses_module(self) {
             // The field is the parameter itself, so there is no `.alpha` below it.
             return create_deferred_tensor(&self.inputs[1], field_name)
+                .map(|mut tensor| {
+                    tensor.shape = Shape::from(slope_param_shape(self));
+                    tensor
+                })
                 .into_iter()
                 .collect();
         }
@@ -147,7 +168,11 @@ impl NodeCodegen for PReluNode {
             scope.arg(slope_arg)
         };
         let x_rank = x_arg.ty.rank();
-        let slope_rank = slope_arg.ty.rank();
+        let slope_rank = if slope_is_static(self) {
+            slope_param_shape(self).len()
+        } else {
+            slope_arg.ty.rank()
+        };
         let slope_aligned = if is_legacy_channel_slope(self) && x_rank > 1 {
             // `[C]` becomes `[1, C, 1, ...]`.
             let dims = (0..x_rank as isize).filter(|&dim| dim != 1);
@@ -306,6 +331,75 @@ mod tests {
         ");
         assert_snapshot!(codegen_forward_default(&node), @"
         pub fn forward(&self, input: Tensor<4>) -> Tensor<4> {
+            let output = {
+                let x = input;
+                x.clone()
+                    .clamp_min(0_f64)
+                    .add(
+                        (self.prelu1.val())
+                            .unsqueeze_dims(&[0isize, 1isize, 2isize])
+                            .mul(x.clamp_max(0_f64)),
+                    )
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_prelu_static_int_slope() {
+        // `burn::nn::PRelu` is float only, so even a per-channel slope stays a parameter.
+        let node = PReluNodeBuilder::new("prelu1")
+            .input_tensor("input", 4, DType::I32)
+            .input_static_tensor_shape("slope", vec![64, 1, 1], DType::I32)
+            .output_tensor("output", 4, DType::I32)
+            .config(PReluConfig::default())
+            .build();
+        assert_snapshot!(codegen_field_init(&node), @"
+        let prelu1: burn::module::Param<Tensor<3, Int>> = burn::module::Param::uninitialized(
+            burn::module::ParamId::new(),
+            move |device, _require_grad| {
+                Tensor::<3, Int>::zeros([64, 1, 1], (device, burn::tensor::DType::I32))
+            },
+            device.clone(),
+            false,
+            [64, 1, 1].into(),
+        );
+        ");
+        assert_snapshot!(codegen_forward_default(&node), @"
+        pub fn forward(&self, input: Tensor<4, Int>) -> Tensor<4, Int> {
+            let output = {
+                let x = input;
+                x.clone()
+                    .clamp_min(0_f64)
+                    .add((self.prelu1.val()).unsqueeze_dims(&[0isize]).mul(x.clamp_max(0_f64)))
+            };
+            output
+        }
+        ");
+    }
+
+    #[test]
+    fn test_prelu_static_int_scalar_slope() {
+        let node = PReluNodeBuilder::new("prelu1")
+            .input_tensor("input", 4, DType::I32)
+            .input_static_tensor_shape("slope", vec![], DType::I32)
+            .output_tensor("output", 4, DType::I32)
+            .config(PReluConfig::default())
+            .build();
+        assert_snapshot!(codegen_field_init(&node), @"
+        let prelu1: burn::module::Param<Tensor<1, Int>> = burn::module::Param::uninitialized(
+            burn::module::ParamId::new(),
+            move |device, _require_grad| {
+                Tensor::<1, Int>::zeros([1], (device, burn::tensor::DType::I32))
+            },
+            device.clone(),
+            false,
+            [1].into(),
+        );
+        ");
+        assert_snapshot!(codegen_forward_default(&node), @"
+        pub fn forward(&self, input: Tensor<4, Int>) -> Tensor<4, Int> {
             let output = {
                 let x = input;
                 x.clone()

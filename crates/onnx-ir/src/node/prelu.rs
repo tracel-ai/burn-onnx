@@ -72,7 +72,7 @@ impl NodeProcessor for PReluProcessor {
     fn infer_types(
         &self,
         node: &mut RawNode,
-        _opset: usize,
+        opset: usize,
         _output_preferences: &OutputPreferences,
     ) -> Result<(), ProcessError> {
         // TODO: Validate broadcasting compatibility between X and slope inputs
@@ -101,8 +101,14 @@ impl NodeProcessor for PReluProcessor {
             });
         }
 
-        // Output type follows broadcasting rules (same as input X)
-        crate::processor::same_as_input_broadcast(node);
+        if opset < 7 {
+            // A 1-D slope is per channel, so broadcasting it against the last axis would infer
+            // the wrong shape.
+            crate::processor::same_as_input(node);
+        } else {
+            // Output type follows broadcasting rules (same as input X)
+            crate::processor::same_as_input_broadcast(node);
+        }
 
         Ok(())
     }
@@ -211,6 +217,20 @@ mod tests {
             let config = PReluProcessor.extract_config(&node, opset).unwrap();
             assert_eq!(config.channel_slope, opset < 7);
         }
+    }
+
+    #[test]
+    fn test_prelu_legacy_channel_slope_keeps_input_shape() {
+        // Aligned with the last axis, the slope would turn the trailing 1 into 3.
+        let mut node = TestNodeBuilder::new(NodeType::PRelu, "test_prelu")
+            .input_tensor_f32("X", 4, Some(vec![1, 3, 2, 1]))
+            .input_tensor_f32("slope", 1, Some(vec![3]))
+            .output_tensor_f32("Y", 0, None)
+            .build();
+        PReluProcessor
+            .infer_types(&mut node, 6, &OutputPreferences::new())
+            .unwrap();
+        assert_eq!(node.outputs[0].ty, node.inputs[0].ty);
     }
 
     #[test]

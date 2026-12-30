@@ -7,13 +7,16 @@ include_models!(
     prelu_channels_last_slope,
     prelu_elementwise_slope,
     prelu_legacy_channel_slope,
-    prelu_legacy_runtime_channel_slope
+    prelu_legacy_runtime_channel_slope,
+    prelu_legacy_channel_slope_shape,
+    prelu_int_slope,
+    prelu_int_scalar_slope
 );
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::tensor::{Device, Tensor, TensorData};
+    use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
     #[test]
     fn prelu() {
@@ -138,5 +141,58 @@ mod tests {
         let slope = Tensor::<1>::from_floats([1., 2., 4.], &device);
         let output = model.forward(negative_input(&device), slope);
         output.to_data().assert_eq(&channel_expected(), true);
+    }
+
+    /// The output keeps the shape of X, even where the last axis of X has size 1 and the slope
+    /// does not.
+    #[test]
+    fn prelu_legacy_channel_slope_shape() {
+        let device = Default::default();
+        let model = prelu_legacy_channel_slope_shape::Model::default();
+        let input =
+            Tensor::<4>::from_floats([[[[-1.], [-2.]], [[-3.], [-4.]], [[-5.], [-6.]]]], &device);
+        let slope = Tensor::<1>::from_floats([1., 2., 4.], &device);
+        let (output, shape) = model.forward(input, slope);
+        let expected = TensorData::from([[[[-1f32], [-2.]], [[-6.], [-8.]], [[-20.], [-24.]]]]);
+        output.to_data().assert_eq(&expected, true);
+        assert_eq!(shape, [1, 3, 2, 1]);
+    }
+
+    /// `-9..9` in the shape `[1, 3, 2, 3]`.
+    fn int_input(device: &Device) -> Tensor<4, Int> {
+        Tensor::<4, Int>::from_data(
+            TensorData::from([[
+                [[-9i32, -8, -7], [-6, -5, -4]],
+                [[-3, -2, -1], [0, 1, 2]],
+                [[3, 4, 5], [6, 7, 8]],
+            ]]),
+            (device, DType::I32),
+        )
+    }
+
+    #[test]
+    fn prelu_int_slope() {
+        let device = Default::default();
+        let model = prelu_int_slope::Model::default();
+        let output = model.forward(int_input(&device));
+        let expected = TensorData::from([[
+            [[-9i32, -8, -7], [-6, -5, -4]],
+            [[-6, -4, -2], [0, 1, 2]],
+            [[3, 4, 5], [6, 7, 8]],
+        ]]);
+        output.to_data().assert_eq(&expected, true);
+    }
+
+    #[test]
+    fn prelu_int_scalar_slope() {
+        let device = Default::default();
+        let model = prelu_int_scalar_slope::Model::default();
+        let output = model.forward(int_input(&device));
+        let expected = TensorData::from([[
+            [[-18i32, -16, -14], [-12, -10, -8]],
+            [[-6, -4, -2], [0, 1, 2]],
+            [[3, 4, 5], [6, 7, 8]],
+        ]]);
+        output.to_data().assert_eq(&expected, true);
     }
 }
