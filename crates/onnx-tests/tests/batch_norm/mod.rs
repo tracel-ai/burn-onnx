@@ -4,7 +4,8 @@ include_models!(
     batch_norm,
     batch_norm_runtime,
     batch_norm_partial_constant,
-    batch_norm_default_epsilon
+    batch_norm_default_epsilon,
+    batch_norm_momentum
 );
 
 #[cfg(test)]
@@ -110,6 +111,36 @@ mod tests {
             [2.999_99, 1.0],
             [-0.500_01, -1.499_99],
         ]]);
+        output
+            .to_data()
+            .assert_approx_eq::<f32>(&expected, Tolerance::default());
+    }
+
+    /// ONNX momentum weights the previous running statistics, Burn's weights the new batch.
+    /// Train on one batch, then check that inference uses the statistics ONNX would produce.
+    #[cfg(feature = "test-autodiff")]
+    #[test]
+    fn batch_norm_momentum() {
+        use burn::module::Module;
+
+        let device = Device::default().autodiff();
+        let model = batch_norm_momentum::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/batch_norm_momentum.bpk"),
+            &device,
+        );
+        let input = TensorData::from([[[1.0f32, 3.0], [-2.0, 0.0]], [[5.0, 7.0], [2.0, 4.0]]]);
+
+        // The training pass updates the running statistics, the validation pass reads them.
+        model.forward(Tensor::<3>::from_data(input.clone(), &device));
+        let output = model
+            .valid()
+            .forward(Tensor::<3>::from_data(input, &Device::default()));
+
+        // Expected values from ONNX ReferenceEvaluator, see batch_norm_momentum.py
+        let expected = TensorData::from([
+            [[0.0f32, 1.414_21], [-1.910_424_2, 0.029_858_59]],
+            [[2.828_42, 4.242_63], [1.970_141_4, 3.910_424_2]],
+        ]);
         output
             .to_data()
             .assert_approx_eq::<f32>(&expected, Tolerance::default());

@@ -21,7 +21,9 @@ impl NodeCodegen for BatchNormalizationNode {
                     .expect("BatchNorm: scale tensor shape must be known at codegen time");
                 let num_features = scale_shape[0].to_tokens();
                 let epsilon = config.epsilon;
-                let momentum = config.momentum;
+                // ONNX weights the previous running statistics by momentum, Burn weights the
+                // new batch statistics by it.
+                let momentum = 1.0 - config.momentum;
 
                 Some(Field::new(
                     self.name.clone(),
@@ -160,6 +162,19 @@ mod tests {
             .output_tensor("output", input_rank, DType::F32)
             .config(config)
             .build()
+    }
+
+    #[test]
+    fn test_batch_norm_field_init_converts_momentum() {
+        let mut node = create_batch_norm_node("batch_norm1");
+        node.config = BatchNormConfig::Static(BatchNormStaticConfig::new(1e-5, 0.75));
+        let code = codegen_field_init(&node);
+        assert_snapshot!(code, @"
+        let batch_norm1 = BatchNormConfig::new(64)
+            .with_epsilon(0.00001f64)
+            .with_momentum(0.25f64)
+            .init(device);
+        ");
     }
 
     #[test]
