@@ -497,6 +497,8 @@ post-processing. This pass folds shape-related computations into constants at co
 - **Binary ops on shapes**: `Add/Mul/Sub/Div(Shape(x), const)` becomes a constant
 - **Cast on shape**: `Cast(Shape(x))` becomes a constant
 - **Where on shapes**: `Where(cond, Shape(x), Shape(y))` becomes a conditional constant
+- **Constant `Equal`/`Where`**: `Where(Equal(sizes, -1), 1, sizes)` with constant int64 `sizes` becomes
+  a constant, so `Expand` gets a static shape
 - **Expand from shape**: `Expand(x, Shape(y))` uses a folded constant shape
 - **ConstantOfShape optimization**: `ConstantOfShape(Shape(x))` uses a known shape
 

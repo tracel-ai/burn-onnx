@@ -1260,6 +1260,51 @@ def expand_minus_one_sizes():
     )
 
 
+def expand_fixup_model(name, extra_inputs, nodes):
+    """Expand(x, Where(Equal(sizes, negs), ones, sizes)), with `sizes` from the caller."""
+    graph = helper.make_graph(
+        name="main_graph",
+        nodes=nodes
+        + [
+            helper.make_node("Equal", ["sizes", "negs"], ["is_neg"]),
+            helper.make_node("Where", ["is_neg", "ones", "sizes"], ["shape"]),
+            helper.make_node("Expand", ["x", "shape"], ["y"]),
+        ],
+        inputs=[helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 1, 3])]
+        + extra_inputs,
+        outputs=[helper.make_tensor_value_info("y", TensorProto.FLOAT, [None] * 3)],
+        initializer=[
+            helper.make_tensor("negs", TensorProto.INT64, [3], [-1, -1, -1]),
+            helper.make_tensor("ones", TensorProto.INT64, [3], [1, 1, 1]),
+        ],
+    )
+    save(
+        helper.make_model(graph, opset_imports=[helper.make_operatorsetid("", OPSET)]),
+        name,
+    )
+
+
+def expand_constant_sizes():
+    """x.expand(2, -1, -1): the sizes are a Constant node, the rest initializers.
+
+    Everything the shape depends on is constant, so Equal and Where fold and Expand gets a
+    static shape.
+    """
+    sizes = helper.make_node(
+        "Constant",
+        [],
+        ["sizes"],
+        value=helper.make_tensor("sizes_val", TensorProto.INT64, [3], [2, -1, -1]),
+    )
+    expand_fixup_model("simplify_expand_constant_sizes.onnx", [], [sizes])
+
+
+def expand_runtime_sizes():
+    """The same fixup on sizes from a graph input, which must stay a runtime shape."""
+    sizes = helper.make_tensor_value_info("sizes", TensorProto.INT64, [3])
+    expand_fixup_model("simplify_expand_runtime_sizes.onnx", [sizes], [])
+
+
 def ones_cumsum_positions():
     """Position ids as ones(n).cumsum(0) with n a folded static dim.
 
@@ -1338,5 +1383,7 @@ if __name__ == "__main__":
     pad_from_constants()
     ones_times_minus_one()
     expand_minus_one_sizes()
+    expand_constant_sizes()
+    expand_runtime_sizes()
     ones_cumsum_positions()
     print("Done.")
