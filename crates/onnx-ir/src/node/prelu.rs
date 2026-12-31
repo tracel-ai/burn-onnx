@@ -15,9 +15,8 @@
 //! - Per-channel slope (shape \[C, 1, 1\]): Different slope per channel
 //!
 //! ## Opset Versions
-//! - **Opset 1-5**: Initial version
-//! - **Opset 6**: Improved broadcasting semantics
-//! - **Opset 7-8**: Updated shape inference
+//! - **Opset 1-6**: A 1-D slope holds one value per channel; a slope of size 1 is shared
+//! - **Opset 7-8**: Slope is unidirectionally broadcast to X, aligning trailing dimensions
 //! - **Opset 9-15**: Expanded type support
 //! - **Opset 16+**: Added bfloat16 support
 //!
@@ -31,18 +30,27 @@ use crate::processor::{
 };
 use onnx_ir_derive::NodeBuilder;
 
+/// Configuration for PRelu operations
+#[derive(Debug, Clone, Default)]
+pub struct PReluConfig {
+    /// Match a 1-D slope to the channel axis of X, as required before opset 7. Later opsets
+    /// broadcast the slope, which aligns a 1-D slope with the last axis.
+    pub channel_slope: bool,
+}
+
 /// Node representation for PRelu operation
 #[derive(Debug, Clone, NodeBuilder)]
 pub struct PReluNode {
     pub name: String,
     pub inputs: Vec<Argument>,
     pub outputs: Vec<Argument>,
+    pub config: PReluConfig,
 }
 
 pub(crate) struct PReluProcessor;
 
 impl NodeProcessor for PReluProcessor {
-    type Config = ();
+    type Config = PReluConfig;
 
     fn spec(&self) -> NodeSpec {
         NodeSpec {
@@ -64,7 +72,7 @@ impl NodeProcessor for PReluProcessor {
     fn infer_types(
         &self,
         node: &mut RawNode,
-        _opset: usize,
+        opset: usize,
         _output_preferences: &OutputPreferences,
     ) -> Result<(), ProcessError> {
         // TODO: Validate broadcasting compatibility between X and slope inputs
@@ -93,17 +101,32 @@ impl NodeProcessor for PReluProcessor {
             });
         }
 
-        // Output type follows broadcasting rules (same as input X)
-        crate::processor::same_as_input_broadcast(node);
+        if opset < 7 {
+            // A 1-D slope is per channel, so broadcasting it against the last axis would infer
+            // the wrong shape.
+            crate::processor::same_as_input(node);
+        } else {
+            // Output type follows broadcasting rules (same as input X)
+            crate::processor::same_as_input_broadcast(node);
+        }
 
         Ok(())
     }
 
-    fn build_node(&self, builder: RawNode, _opset: usize) -> Result<Node, ProcessError> {
+    fn extract_config(&self, _node: &RawNode, opset: usize) -> Result<Self::Config, ProcessError> {
+        Ok(PReluConfig {
+            channel_slope: opset < 7,
+        })
+    }
+
+    fn build_node(&self, builder: RawNode, opset: usize) -> Result<Node, ProcessError> {
+        let config = self.extract_config(&builder, opset)?;
+
         Ok(Node::PRelu(PReluNode {
             name: builder.name,
             inputs: builder.inputs,
             outputs: builder.outputs,
+            config,
         }))
     }
 }
@@ -185,6 +208,29 @@ mod tests {
         let processor = PReluProcessor;
         // Should succeed without error (slope is not constant, so nothing to lift)
         processor.lift_constants(&mut node, 16).unwrap();
+    }
+
+    #[test]
+    fn test_prelu_channel_slope_depends_on_opset() {
+        let node = create_test_node();
+        for opset in [1, 6, 7, 16] {
+            let config = PReluProcessor.extract_config(&node, opset).unwrap();
+            assert_eq!(config.channel_slope, opset < 7);
+        }
+    }
+
+    #[test]
+    fn test_prelu_legacy_channel_slope_keeps_input_shape() {
+        // Aligned with the last axis, the slope would turn the trailing 1 into 3.
+        let mut node = TestNodeBuilder::new(NodeType::PRelu, "test_prelu")
+            .input_tensor_f32("X", 4, Some(vec![1, 3, 2, 1]))
+            .input_tensor_f32("slope", 1, Some(vec![3]))
+            .output_tensor_f32("Y", 0, None)
+            .build();
+        PReluProcessor
+            .infer_types(&mut node, 6, &OutputPreferences::new())
+            .unwrap();
+        assert_eq!(node.outputs[0].ty, node.inputs[0].ty);
     }
 
     #[test]

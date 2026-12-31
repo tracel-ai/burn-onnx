@@ -1564,6 +1564,10 @@ fn p_relu(graph: &OnnxGraph) {
         _: F32[1] [static(23)]
       Outputs:
         prelu1_out1: F32[2, 3, 4]
+      Config:
+        PReluConfig {
+            channel_slope: true,
+        }
     "#);
 }
 
