@@ -5,6 +5,7 @@ include_models!(
     if_rank_alignment,
     if_conv2d,
     if_linear,
+    if_partitioned_constants,
     nested_if // TODO: Enable when Loop and Scan support is added
               // nested_if_loop_if,
               // nested_if_loop_if_scan
@@ -14,6 +15,28 @@ include_models!(
 mod tests {
     use super::*;
     use burn::tensor::{Device, Tensor, TensorData};
+
+    /// Root constants and branch constants must not share a field name in a partitioned graph (#735).
+    #[test]
+    fn test_if_partitioned_constants() {
+        // Values generated from if_partitioned_constants.py using ONNX ReferenceEvaluator
+        let device = Default::default();
+        let model = if_partitioned_constants::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/if_partitioned_constants.bpk"),
+            &device,
+        );
+        let x = Tensor::<2>::from_floats([[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]], &device);
+
+        for (cond, expected) in [
+            (true, [[43.0f32, 21.0], [41.0, 25.0], [-23.0, 13.0]]),
+            (false, [[30.0, -19.0], [126.0, 51.0], [-4.0, 3.0]]),
+        ] {
+            let output = model.forward(x.clone(), cond);
+            output
+                .to_data()
+                .assert_eq(&TensorData::from(expected), true);
+        }
+    }
 
     #[test]
     fn test_if_conv2d_then_branch() {

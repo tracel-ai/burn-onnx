@@ -485,7 +485,7 @@ fn build_graph_with_options(
         &model.graph,
         opset_version,
         &domain_opsets,
-        None,
+        Some(crate::graph_state::NameRegistry::new()),
         base_path,
         simplify,
         hooks,
@@ -1505,6 +1505,162 @@ mod tests {
         assert!(
             msg.contains("output rank cannot be determined"),
             "got: {msg}"
+        );
+    }
+
+    fn bool_scalar_value_info(name: &str) -> ValueInfoProto {
+        let mut tensor = type_proto::Tensor::new();
+        tensor.elem_type = 9; // BOOL
+        tensor.shape = ::protobuf::MessageField::some(TensorShapeProto::new());
+        let mut ty = TypeProto::new();
+        ty.set_tensor_type(tensor);
+        let mut vi = ValueInfoProto::new();
+        vi.name = name.to_string();
+        vi.type_ = ::protobuf::MessageField::some(ty);
+        vi
+    }
+
+    fn float_constant_node(name: &str, output: &str, values: &[f32]) -> NodeProto {
+        use crate::protos::{AttributeProto, TensorProto, attribute_proto::AttributeType};
+
+        let mut tensor = TensorProto::new();
+        tensor.data_type = 1; // FLOAT
+        tensor.dims.push(values.len() as i64);
+        tensor.float_data = values.to_vec();
+
+        let mut attr = AttributeProto::new();
+        attr.name = "value".to_string();
+        attr.type_ = ::protobuf::EnumOrUnknown::new(AttributeType::TENSOR);
+        attr.t = ::protobuf::MessageField::some(tensor);
+
+        let mut node = NodeProto::new();
+        node.name = name.to_string();
+        node.op_type = "Constant".to_string();
+        node.output.push(output.to_string());
+        node.attribute.push(attr);
+        node
+    }
+
+    fn if_branch_graph(
+        graph_name: &str,
+        input_ref: &str,
+        const_val: &[f32],
+        out_name: &str,
+    ) -> GraphProto {
+        let const_out = format!("{graph_name}_c");
+        let const_node = float_constant_node(&format!("{graph_name}_const"), &const_out, const_val);
+
+        let mut add = NodeProto::new();
+        add.name = format!("{graph_name}_add");
+        add.op_type = "Add".to_string();
+        add.input.push(input_ref.to_string());
+        add.input.push(const_out);
+        add.output.push(out_name.to_string());
+
+        let mut graph = GraphProto::new();
+        graph.name = graph_name.to_string();
+        graph.node.push(const_node);
+        graph.node.push(add);
+        graph.output.push(tensor_value_info(out_name, &[2]));
+        graph
+    }
+
+    fn if_node_proto(
+        name: &str,
+        cond: &str,
+        output: &str,
+        then_g: GraphProto,
+        else_g: GraphProto,
+    ) -> NodeProto {
+        use crate::protos::{AttributeProto, attribute_proto::AttributeType};
+
+        let mut then_attr = AttributeProto::new();
+        then_attr.name = "then_branch".to_string();
+        then_attr.type_ = ::protobuf::EnumOrUnknown::new(AttributeType::GRAPH);
+        then_attr.g = ::protobuf::MessageField::some(then_g);
+
+        let mut else_attr = AttributeProto::new();
+        else_attr.name = "else_branch".to_string();
+        else_attr.type_ = ::protobuf::EnumOrUnknown::new(AttributeType::GRAPH);
+        else_attr.g = ::protobuf::MessageField::some(else_g);
+
+        let mut node = NodeProto::new();
+        node.name = name.to_string();
+        node.op_type = "If".to_string();
+        node.input.push(cond.to_string());
+        node.output.push(output.to_string());
+        node.attribute.push(then_attr);
+        node.attribute.push(else_attr);
+        node
+    }
+
+    fn collect_node_names(graph: &crate::ir::OnnxGraph, names: &mut Vec<String>) {
+        for node in &graph.nodes {
+            names.push(node.name().to_string());
+            if let Node::If(if_node) = node {
+                collect_node_names(&if_node.config.then_branch, names);
+                collect_node_names(&if_node.config.else_branch, names);
+            }
+        }
+    }
+
+    /// Regression test for https://github.com/tracel-ai/burn-onnx/issues/735:
+    /// sibling `If` subgraphs and subsequent root nodes must share a single `NameRegistry`
+    /// so generated constant/node names never collide across subgraphs and the root graph.
+    #[test]
+    fn if_subgraphs_and_root_constants_have_unique_names() {
+        use protobuf::Message;
+        use std::collections::HashSet;
+
+        let if1 = if_node_proto(
+            "if1",
+            "cond",
+            "if1_out",
+            if_branch_graph("if1_then", "x", &[1.0, 2.0], "if1_then_out"),
+            if_branch_graph("if1_else", "x", &[3.0, 4.0], "if1_else_out"),
+        );
+        let root_const = float_constant_node("root_const", "root_c", &[5.0, 6.0]);
+        let if2 = if_node_proto(
+            "if2",
+            "cond",
+            "if2_out",
+            if_branch_graph("if2_then", "if1_out", &[7.0, 8.0], "if2_then_out"),
+            if_branch_graph("if2_else", "if1_out", &[9.0, 10.0], "if2_else_out"),
+        );
+
+        let mut final_add = NodeProto::new();
+        final_add.name = "final_add".to_string();
+        final_add.op_type = "Add".to_string();
+        final_add.input.push("if2_out".to_string());
+        final_add.input.push("root_c".to_string());
+        final_add.output.push("y".to_string());
+
+        let mut graph = GraphProto::new();
+        graph.name = "test_if_unique_names".to_string();
+        graph.input.push(bool_scalar_value_info("cond"));
+        graph.input.push(tensor_value_info("x", &[2]));
+        graph.output.push(tensor_value_info("y", &[2]));
+        graph.node.push(if1);
+        graph.node.push(root_const);
+        graph.node.push(if2);
+        graph.node.push(final_add);
+
+        let mut model = ModelProto::new();
+        model.graph = ::protobuf::MessageField::some(graph);
+        let mut op = OperatorSetIdProto::new();
+        op.version = 16;
+        model.opset_import.push(op);
+        let bytes = model.write_to_bytes().unwrap();
+
+        let ir_graph = OnnxGraphBuilder::new().parse_bytes(&bytes).unwrap();
+        let mut names = Vec::new();
+        collect_node_names(&ir_graph, &mut names);
+
+        let mut seen = HashSet::new();
+        let duplicates: Vec<&String> = names.iter().filter(|n| !seen.insert(*n)).collect();
+        assert!(
+            duplicates.is_empty(),
+            "duplicate node names across root graph and If subgraphs: {duplicates:?} (all: {names:?})"
         );
     }
 }

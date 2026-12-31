@@ -761,6 +761,106 @@ fn if_op(graph: &OnnxGraph) {
                 nodes: [
                     Constant(
                         ConstantNode {
+                            name: "constant35",
+                            inputs: [
+                                Argument {
+                                    name: "",
+                                    ty: Tensor(
+                                        TensorType {
+                                            dtype: F32,
+                                            rank: 2,
+                                            static_shape: Some(
+                                                [
+                                                    Some(
+                                                        2,
+                                                    ),
+                                                    Some(
+                                                        3,
+                                                    ),
+                                                ],
+                                            ),
+                                        },
+                                    ),
+                                    value_source: Static(
+                                        0,
+                                    ),
+                                },
+                            ],
+                            outputs: [
+                                Argument {
+                                    name: "constant35_out1",
+                                    ty: Tensor(
+                                        TensorType {
+                                            dtype: F32,
+                                            rank: 2,
+                                            static_shape: Some(
+                                                [
+                                                    Some(
+                                                        2,
+                                                    ),
+                                                    Some(
+                                                        3,
+                                                    ),
+                                                ],
+                                            ),
+                                        },
+                                    ),
+                                    value_source: Constant,
+                                },
+                            ],
+                        },
+                    ),
+                ],
+                inputs: [],
+                outputs: [
+                    Argument {
+                        name: "constant35_out1",
+                        ty: Tensor(
+                            TensorType {
+                                dtype: F32,
+                                rank: 2,
+                                static_shape: Some(
+                                    [
+                                        Some(
+                                            2,
+                                        ),
+                                        Some(
+                                            3,
+                                        ),
+                                    ],
+                                ),
+                            },
+                        ),
+                        value_source: Constant,
+                    },
+                ],
+                value_store: Some(
+                    ValueStore {
+                        tensor_store: TensorStore {
+                            data: {
+                                0: TensorDataRef {
+                                    shape: [
+                                        2,
+                                        3,
+                                    ],
+                                    dtype: F32,
+                                    source: Embedded(
+                                        b"\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?",
+                                    ),
+                                },
+                            },
+                            next_id: 1,
+                        },
+                        constant_map: {
+                            "constant35_out1": 0,
+                        },
+                    },
+                ),
+            },
+            else_branch: OnnxGraph {
+                nodes: [
+                    Constant(
+                        ConstantNode {
                             name: "constant36",
                             inputs: [
                                 Argument {
@@ -845,106 +945,6 @@ fn if_op(graph: &OnnxGraph) {
                                     ],
                                     dtype: F32,
                                     source: Embedded(
-                                        b"\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?\0\0\x80?",
-                                    ),
-                                },
-                            },
-                            next_id: 1,
-                        },
-                        constant_map: {
-                            "constant36_out1": 0,
-                        },
-                    },
-                ),
-            },
-            else_branch: OnnxGraph {
-                nodes: [
-                    Constant(
-                        ConstantNode {
-                            name: "constant37",
-                            inputs: [
-                                Argument {
-                                    name: "",
-                                    ty: Tensor(
-                                        TensorType {
-                                            dtype: F32,
-                                            rank: 2,
-                                            static_shape: Some(
-                                                [
-                                                    Some(
-                                                        2,
-                                                    ),
-                                                    Some(
-                                                        3,
-                                                    ),
-                                                ],
-                                            ),
-                                        },
-                                    ),
-                                    value_source: Static(
-                                        0,
-                                    ),
-                                },
-                            ],
-                            outputs: [
-                                Argument {
-                                    name: "constant37_out1",
-                                    ty: Tensor(
-                                        TensorType {
-                                            dtype: F32,
-                                            rank: 2,
-                                            static_shape: Some(
-                                                [
-                                                    Some(
-                                                        2,
-                                                    ),
-                                                    Some(
-                                                        3,
-                                                    ),
-                                                ],
-                                            ),
-                                        },
-                                    ),
-                                    value_source: Constant,
-                                },
-                            ],
-                        },
-                    ),
-                ],
-                inputs: [],
-                outputs: [
-                    Argument {
-                        name: "constant37_out1",
-                        ty: Tensor(
-                            TensorType {
-                                dtype: F32,
-                                rank: 2,
-                                static_shape: Some(
-                                    [
-                                        Some(
-                                            2,
-                                        ),
-                                        Some(
-                                            3,
-                                        ),
-                                    ],
-                                ),
-                            },
-                        ),
-                        value_source: Constant,
-                    },
-                ],
-                value_store: Some(
-                    ValueStore {
-                        tensor_store: TensorStore {
-                            data: {
-                                0: TensorDataRef {
-                                    shape: [
-                                        2,
-                                        3,
-                                    ],
-                                    dtype: F32,
-                                    source: Embedded(
                                         b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
                                     ),
                                 },
@@ -952,7 +952,7 @@ fn if_op(graph: &OnnxGraph) {
                             next_id: 1,
                         },
                         constant_map: {
-                            "constant37_out1": 0,
+                            "constant36_out1": 0,
                         },
                     },
                 ),
@@ -1143,7 +1143,7 @@ fn loop_op(graph: &OnnxGraph) {
                 nodes: [
                     Add(
                         AddNode {
-                            name: "add6",
+                            name: "add5",
                             inputs: [
                                 Argument {
                                     name: "loop_acc_in",
@@ -1188,7 +1188,7 @@ fn loop_op(graph: &OnnxGraph) {
                             ],
                             outputs: [
                                 Argument {
-                                    name: "add6_out1",
+                                    name: "add5_out1",
                                     ty: Tensor(
                                         TensorType {
                                             dtype: F32,
@@ -1260,7 +1260,7 @@ fn loop_op(graph: &OnnxGraph) {
                         value_source: Dynamic,
                     },
                     Argument {
-                        name: "add6_out1",
+                        name: "add5_out1",
                         ty: Tensor(
                             TensorType {
                                 dtype: F32,
