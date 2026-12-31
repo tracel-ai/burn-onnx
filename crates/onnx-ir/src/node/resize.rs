@@ -526,10 +526,10 @@ impl NodeProcessor for ResizeProcessor {
             _ => {}
         }
 
-        // Infer output type: same dtype and rank as the input. The static shape keeps the
-        // batch and channel sizes and takes constant sizes on the resized axes; an axis
-        // that scales or runtime sizes may change becomes unknown, so later nodes (e.g. a
-        // following Resize with axes or keep_aspect_ratio_policy) don't read a stale size.
+        // Infer output type: same dtype and rank as the input. Static sizes/scales only resize
+        // spatial axes (keeping batch and channel sizes) and take constant sizes on the resized
+        // axes; any listed axis that scales or runtime sizes may change (including batch/channel
+        // when `axes` is omitted) becomes unknown, so later nodes don't read a stale size.
         // Without input shape metadata, constant sizes still set the resized axes.
         crate::processor::same_as_input(node);
         if let ArgType::Tensor(output) = &mut node.outputs[0].ty {
@@ -538,10 +538,12 @@ impl NodeProcessor for ResizeProcessor {
                 output.static_shape = Some(vec![None; output.rank]);
             }
             let shape = output.static_shape.iter_mut().flatten();
-            for (dim, size) in shape.enumerate().skip(2) {
+            for (dim, size) in shape.enumerate() {
                 let listed = config.axes.as_ref().is_none_or(|axes| axes.contains(&dim));
                 *size = match (&config.sizes, &config.scales) {
+                    (Some(ResizeSizes::Static(_)), _) if dim < 2 => *size,
                     (Some(ResizeSizes::Static(sizes)), _) => sizes.get(dim - 2).copied(),
+                    (_, Some(ResizeScales::Static(_))) if dim < 2 => *size,
                     (_, Some(ResizeScales::Static(scales)))
                         if scales.get(dim - 2) == Some(&1.0) =>
                     {
@@ -1397,6 +1399,39 @@ mod tests {
         assert_eq!(
             output_static_shape(&node),
             Some(vec![Some(1), Some(3), Some(2), None])
+        );
+
+        // Runtime sizes without axes: all axes (including batch and channel) may change
+        let mut node = TestNodeBuilder::new(NodeType::Resize, "test_resize")
+            .input_tensor_f32("X", 4, Some(vec![1, 3, 2, 4]))
+            .output_tensor_f32("Y", 4, None)
+            .attr_string("mode", "nearest")
+            .input_tensor_f32("", 1, None)
+            .input_tensor_f32("", 1, None)
+            .input_tensor_i64("sizes", 1, None)
+            .build();
+        ResizeProcessor
+            .infer_types(&mut node, 18, &OutputPreferences::new())
+            .unwrap();
+        assert_eq!(
+            output_static_shape(&node),
+            Some(vec![None, None, None, None])
+        );
+
+        // Runtime scales without axes: all axes (including batch and channel) may change
+        let mut node = TestNodeBuilder::new(NodeType::Resize, "test_resize")
+            .input_tensor_f32("X", 4, Some(vec![1, 3, 2, 4]))
+            .output_tensor_f32("Y", 4, None)
+            .attr_string("mode", "nearest")
+            .input_tensor_f32("", 1, None)
+            .input_tensor_f32("scales", 1, None)
+            .build();
+        ResizeProcessor
+            .infer_types(&mut node, 18, &OutputPreferences::new())
+            .unwrap();
+        assert_eq!(
+            output_static_shape(&node),
+            Some(vec![None, None, None, None])
         );
 
         // Constant scales [1, 1, 1, 2]: a scale of 1 keeps the size, the others are unknown
