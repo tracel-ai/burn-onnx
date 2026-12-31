@@ -71,13 +71,20 @@ impl NodeCodegen for onnx_ir::gathernd::GatherNDNode {
             }
         };
 
-        let gather = quote! { #data.gather_nd(aug_indices) };
+        // `gather_nd` can't infer its output rank; pin it so rank-generic consumers
+        // don't hit E0284.
+        let gather = |m: usize, dv: usize| {
+            let m = m.to_tokens();
+            let dv = dv.to_tokens();
+            quote! { #data.gather_nd::<#m, #dv>(aug_indices) }
+        };
 
         if output_arg.ty.is_scalar() {
             // Native gather_nd with output rank 0 would produce a rank-0 tensor,
             // which burn does not represent. Reshape indices to add a leading 1
             // so the result is a rank-1 size-1 tensor.
             let inner_rank_lit = (indices_rank + 1).to_tokens();
+            let gather = gather(indices_rank + 1, 1);
 
             let scalar_tail = match &output_arg.ty {
                 ArgType::ScalarNative(d) => on_device_to_native(quote! { result }, d),
@@ -97,6 +104,11 @@ impl NodeCodegen for onnx_ir::gathernd::GatherNDNode {
                 };
             }
         } else {
+            let output_rank = match &output_arg.ty {
+                ArgType::Tensor(t) => t.rank,
+                other => unreachable!("GatherND output must be a tensor, got {other:?}"),
+            };
+            let gather = gather(indices_rank, output_rank);
             quote! {
                 let #output = {
                     #normalize
@@ -155,7 +167,7 @@ mod tests {
                 let corrected = indices_i64.clone() + dims_tensor;
                 let indices_norm = indices_i64.mask_where(negative, corrected);
                 let aug_indices = indices_norm;
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 1>(aug_indices)
             };
             output
         }
@@ -197,7 +209,7 @@ mod tests {
                 let corrected = indices_i64.clone() + dims_tensor;
                 let indices_norm = indices_i64.mask_where(negative, corrected);
                 let aug_indices = indices_norm;
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 1>(aug_indices)
             };
             output
         }
@@ -239,7 +251,7 @@ mod tests {
                 let corrected = indices_i64.clone() + dims_tensor;
                 let indices_norm = indices_i64.mask_where(negative, corrected);
                 let aug_indices = indices_norm;
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 2>(aug_indices)
             };
             output
         }
@@ -305,7 +317,7 @@ mod tests {
                     components.push(indices_norm);
                     Tensor::cat(components, 2 - 1)
                 };
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 2>(aug_indices)
             };
             output
         }
@@ -373,7 +385,7 @@ mod tests {
                     components.push(indices_norm);
                     Tensor::cat(components, 3 - 1)
                 };
-                data.gather_nd(aug_indices)
+                data.gather_nd::<3, 3>(aug_indices)
             };
             output
         }
@@ -415,7 +427,7 @@ mod tests {
                 let corrected = indices_i64.clone() + dims_tensor;
                 let indices_norm = indices_i64.mask_where(negative, corrected);
                 let aug_indices = indices_norm;
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 1>(aug_indices)
             };
             output
         }
@@ -459,7 +471,7 @@ mod tests {
                 let mut aug_shape = [1usize; 2];
                 aug_shape[2 - 1] = k;
                 let aug_indices: Tensor<2, Int> = indices_norm.reshape(aug_shape);
-                let result = data.gather_nd(aug_indices);
+                let result = data.gather_nd::<2, 1>(aug_indices);
                 (result).into_scalar::<f32>()
             };
             output
@@ -502,7 +514,7 @@ mod tests {
                 let corrected = indices_i64.clone() + dims_tensor;
                 let indices_norm = indices_i64.mask_where(negative, corrected);
                 let aug_indices = indices_norm;
-                data.gather_nd(aug_indices)
+                data.gather_nd::<2, 2>(aug_indices)
             };
             output
         }

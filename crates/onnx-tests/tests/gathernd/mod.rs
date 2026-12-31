@@ -6,7 +6,8 @@ include_models!(
     gathernd_partial,
     gathernd_3d,
     gathernd_batch1,
-    gathernd_neg_idx
+    gathernd_neg_idx,
+    gathernd_output_rank
 );
 
 #[cfg(test)]
@@ -118,5 +119,35 @@ mod tests {
             &TensorData::from([[false, false, true], [false, true, true]]),
             false,
         );
+    }
+
+    #[test]
+    fn gathernd_output_rank() {
+        // Expected values from gathernd_output_rank.py (ONNX reference)
+        let device = Default::default();
+        let model = gathernd_output_rank::Model::from_file(
+            concat!(env!("OUT_DIR"), "/model/gathernd_output_rank.bpk"),
+            &device,
+        );
+        let data = Tensor::<2>::from_floats([[0., 1., 2.], [3., 4., 5.]], &device);
+        let data_bool = Tensor::<2, burn::tensor::Bool>::from_bool(
+            TensorData::from([[true, false, true], [false, true, false]]),
+            &device,
+        );
+        let indices = Tensor::<2, burn::tensor::Int>::from_data(
+            TensorData::from([[0i64, 1], [1, 1], [-1, 0], [0, 2]]),
+            &device,
+        );
+        let index = Tensor::<1, burn::tensor::Int>::from_data(TensorData::from([1i64, 2]), &device);
+
+        let (output, output_bool, output_scalar) = model.forward(data, data_bool, indices, index);
+
+        output
+            .to_data()
+            .assert_eq(&TensorData::from([[1f32, 4.], [3., 2.]]), true);
+        output_bool
+            .to_data()
+            .assert_eq(&TensorData::from([[false, true], [false, true]]), false);
+        assert_eq!(output_scalar, 5f32);
     }
 }
