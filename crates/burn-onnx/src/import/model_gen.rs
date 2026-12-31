@@ -489,34 +489,6 @@ fn parse_error_message(input: &Path, error: &onnx_ir::Error) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use onnx_ir::{MissingHook, MissingReason};
-
-    #[test]
-    fn missing_hook_parse_error_appends_registration_hint() {
-        let error = onnx_ir::Error::MissingCustomOpHooks(vec![MissingHook::new(
-            "SelectiveScan",
-            "mamba",
-            12,
-            3,
-            MissingReason::NoHook,
-        )]);
-        let msg = parse_error_message(Path::new("mamba.onnx"), &error);
-        assert!(msg.contains("mamba::SelectiveScan"), "got: {msg}");
-        assert!(msg.contains("used by 12 node(s)"), "got: {msg}");
-        assert!(msg.contains("ModelGen::register_custom_op"), "got: {msg}");
-    }
-
-    #[test]
-    fn other_parse_errors_have_no_hook_hint() {
-        let error = onnx_ir::Error::MissingOpsetVersion;
-        let msg = parse_error_message(Path::new("m.onnx"), &error);
-        assert!(!msg.contains("register_custom_op"), "got: {msg}");
-    }
-}
-
 #[derive(Debug)]
 struct ParsedOnnxGraph(OnnxGraph);
 
@@ -548,5 +520,33 @@ impl ParsedOnnxGraph {
         graph.register_input_output(input_names, output_names, &self.0.inputs, &self.0.outputs);
 
         graph
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onnx_ir::{MissingHook, MissingReason};
+
+    #[test]
+    fn missing_hook_parse_error_appends_registration_hint() {
+        let error = onnx_ir::Error::MissingCustomOpHooks(vec![MissingHook::new(
+            "SelectiveScan",
+            "mamba",
+            12,
+            3,
+            MissingReason::NoHook,
+        )]);
+        let msg = parse_error_message(Path::new("mamba.onnx"), &error);
+        assert!(msg.contains("mamba::SelectiveScan"), "got: {msg}");
+        assert!(msg.contains("used by 12 node(s)"), "got: {msg}");
+        assert!(msg.contains("ModelGen::register_custom_op"), "got: {msg}");
+    }
+
+    #[test]
+    fn other_parse_errors_have_no_hook_hint() {
+        let error = onnx_ir::Error::MissingOpsetVersion;
+        let msg = parse_error_message(Path::new("m.onnx"), &error);
+        assert!(!msg.contains("register_custom_op"), "got: {msg}");
     }
 }
