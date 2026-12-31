@@ -679,20 +679,20 @@ mod tests {
 
     #[test]
     fn resize_nearest_runtime_shrink_before_expand() {
-        // Shrinking axis 2 (65536 -> 1) must run before expanding axis 3 (1 -> 65536);
+        // Shrinking axis 3 (65536 -> 1) must run before expanding axis 2 (1 -> 65536);
         // expanding first would try to allocate a 65536x65536 intermediate (~16 GiB).
         let device = Default::default();
         let model = resize_nearest_runtime_axes::Model::from_file(
             concat!(env!("OUT_DIR"), "/model/resize_nearest_runtime_axes.bpk"),
             &device,
         );
-        let input = Tensor::<4>::ones([1, 1, 65536, 1], &device);
+        let input = Tensor::<4>::ones([1, 1, 1, 65536], &device);
         let sizes_keep_aspect =
-            Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 65536, 1], &device);
-        let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 1, 65536], &device);
+            Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 1, 65536], &device);
+        let sizes_stretch = Tensor::<1, burn::tensor::Int>::from_ints([1, 1, 65536, 1], &device);
 
         let (_y_keep_aspect, y_stretch) = model.forward(input, sizes_keep_aspect, sizes_stretch);
 
-        assert_eq!(y_stretch.dims(), [1, 1, 1, 65536]);
+        assert_eq!(y_stretch.dims(), [1, 1, 65536, 1]);
     }
 }
